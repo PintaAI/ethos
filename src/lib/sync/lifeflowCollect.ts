@@ -5,8 +5,12 @@ import { lifeFlowTables } from "./lifeflowApply";
 function serializeRow(kind: LifeFlowKind, row: Record<string, unknown>) {
   const data = row;
   if (kind === "item") {
-    const { updated_at: _updatedAt, ...item } = data;
-    return item;
+    const { updated_at: _updatedAt, notify_start, notify_end, ...item } = data;
+    return {
+      ...item,
+      notify_start: notify_start !== 0 && notify_start !== false,
+      notify_end: notify_end !== 0 && notify_end !== false,
+    };
   }
   if (kind === "item_exception") {
     const { replacement_json, ...exception } = data;
@@ -21,6 +25,8 @@ function serializeRow(kind: LifeFlowKind, row: Record<string, unknown>) {
         color: replacement.color,
         start_time: replacement.start_time ?? replacement.startTime ?? null,
         end_time: replacement.end_time ?? replacement.endTime ?? null,
+        notify_start: replacement.notify_start !== false && replacement.notify_start !== 0 && replacement.notifyStart !== false,
+        notify_end: replacement.notify_end !== false && replacement.notify_end !== 0 && replacement.notifyEnd !== false,
         break_durations_json: replacement.break_durations_json ?? JSON.stringify(replacement.breakDurations ?? []),
       },
     };

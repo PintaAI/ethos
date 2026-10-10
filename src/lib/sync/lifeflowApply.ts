@@ -8,7 +8,7 @@ export const lifeFlowTables: { kind: LifeFlowKind; table: string; id: (row: Reco
 ];
 
 const specs: Record<LifeFlowKind, string[]> = {
-  item: ["id", "kind", "name", "color", "starts_on", "start_time", "end_time", "break_durations_json", "recurrence_frequency", "recurrence_interval", "recurrence_weekdays_json", "recurrence_ends_on", "system_type", "created_at"],
+  item: ["id", "kind", "name", "color", "starts_on", "start_time", "end_time", "notify_start", "notify_end", "break_durations_json", "recurrence_frequency", "recurrence_interval", "recurrence_weekdays_json", "recurrence_ends_on", "system_type", "created_at"],
   habit_log: ["item_id", "date", "completed_at"],
   item_exception: ["item_id", "original_date", "replacement_date", "cancelled", "replacement_json", "created_at"],
 };
@@ -67,6 +67,10 @@ export async function applyLifeFlowEntity(db: SQLiteDatabase, entity: LifeFlowSy
   if (!entity.data) return;
   await assertParent(db, entity);
   const data = { ...entity.data };
+  if (entity.kind === "item") {
+    data.notify_start = data.notify_start === false ? 0 : Number(data.notify_start ?? 1);
+    data.notify_end = data.notify_end === false ? 0 : Number(data.notify_end ?? 1);
+  }
   if (entity.kind === "item_exception") {
     data.cancelled = data.cancelled ? 1 : 0;
     const replacement = data.replacement as Record<string, unknown> | null;
@@ -76,6 +80,8 @@ export async function applyLifeFlowEntity(db: SQLiteDatabase, entity: LifeFlowSy
       color: replacement.color,
       startTime: replacement.start_time,
       endTime: replacement.end_time,
+      notifyStart: replacement.notify_start !== false && replacement.notify_start !== 0,
+      notifyEnd: replacement.notify_end !== false && replacement.notify_end !== 0,
       breakDurations: JSON.parse(String(replacement.break_durations_json)),
     });
   }

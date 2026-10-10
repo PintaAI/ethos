@@ -5,7 +5,7 @@ import { migrateUnifiedLifeFlow } from "./lifeflowUnifiedMigration";
 import { migratePersonalLifeFlow } from "./lifeflowPersonalMigration";
 import { toDateKey } from "@/lib/date";
 
-const DATABASE_VERSION = 26;
+const DATABASE_VERSION = 27;
 
 async function hasColumn(db: SQLiteDatabase, table: string, column: string) {
   const columns = await db.getAllAsync<{ name: string }>(`PRAGMA table_info(${table})`);
@@ -704,6 +704,16 @@ export async function migrateCashflowDatabase(db: SQLiteDatabase) {
       `);
     });
     currentVersion = 26;
+  }
+
+  if (currentVersion < 27) {
+    if (!(await hasColumn(db, "items", "notify_start"))) {
+      await db.execAsync("ALTER TABLE items ADD COLUMN notify_start INTEGER NOT NULL DEFAULT 1;");
+    }
+    if (!(await hasColumn(db, "items", "notify_end"))) {
+      await db.execAsync("ALTER TABLE items ADD COLUMN notify_end INTEGER NOT NULL DEFAULT 1;");
+    }
+    currentVersion = 27;
   }
 
   await db.execAsync(`PRAGMA user_version = ${DATABASE_VERSION}`);

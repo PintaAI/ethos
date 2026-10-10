@@ -81,7 +81,24 @@ export type SyncSummary = {
   cashflowChanged: number;
   lifeFlowChanged: number;
   pages: number;
+  issueAreas: SyncIssueArea[];
 };
+
+export type SyncIssueArea =
+  | "connection"
+  | "wallets"
+  | "walletImages"
+  | "categories"
+  | "quickFills"
+  | "budgets"
+  | "recurringEntries"
+  | "entries"
+  | "lifeFlow";
+
+function recordSyncIssue(summary: SyncSummary, area: SyncIssueArea) {
+  summary.errors += 1;
+  if (!summary.issueAreas.includes(area)) summary.issueAreas.push(area);
+}
 
 type SyncScope = {
   localManagementIds: Set<string>;
@@ -218,7 +235,7 @@ async function pushManagements(db: SQLiteDatabase, summary: SyncSummary, scope: 
       }
     } catch (error) {
       console.warn("[sync] push management failed", local.id, error);
-      summary.errors += 1;
+      recordSyncIssue(summary, "wallets");
     }
   }
 }
@@ -254,7 +271,7 @@ async function pushPendingManagementImages(db: SQLiteDatabase, summary: SyncSumm
       summary.pushed += 1;
     } catch (error) {
       console.warn("[sync] push wallet image failed", management.id, error);
-      summary.errors += 1;
+      recordSyncIssue(summary, "walletImages");
     }
   }
 }
@@ -305,7 +322,7 @@ async function pushCategories(db: SQLiteDatabase, summary: SyncSummary, scope: S
       }
     } catch (error) {
       console.warn("[sync] push category failed", local.id, error);
-      summary.errors += 1;
+      recordSyncIssue(summary, "categories");
     }
   }
 }
@@ -356,7 +373,7 @@ async function pushQuickFills(db: SQLiteDatabase, summary: SyncSummary, scope: S
       }
     } catch (error) {
       console.warn("[sync] push quick fill failed", local.id, error);
-      summary.errors += 1;
+      recordSyncIssue(summary, "quickFills");
     }
   }
 }
@@ -388,7 +405,7 @@ async function pushOverallBudgets(db: SQLiteDatabase, summary: SyncSummary, scop
       summary.pushed += 1;
     } catch (error) {
       console.warn("[sync] push overall budget failed", local.id, error);
-      summary.errors += 1;
+      recordSyncIssue(summary, "budgets");
     }
   }
 }
@@ -439,7 +456,7 @@ async function pushRecurringEntries(db: SQLiteDatabase, summary: SyncSummary, sc
       }
     } catch (error) {
       console.warn("[sync] push recurring entry failed", local.id, error);
-      summary.errors += 1;
+      recordSyncIssue(summary, "recurringEntries");
     }
   }
 }
@@ -501,7 +518,7 @@ async function pushEntries(db: SQLiteDatabase, summary: SyncSummary, scope: Sync
           for (const item of chunk) {
             const result = byMutation.get(item.mutation.mutationId);
             if (!result?.ok) {
-              summary.errors += 1;
+              recordSyncIssue(summary, "entries");
               continue;
             }
             if (item.local.sync_status === "deleted") {
@@ -536,7 +553,7 @@ async function pushEntries(db: SQLiteDatabase, summary: SyncSummary, scope: Sync
             summary.pushed += 1;
           } catch (legacyError) {
             console.warn("[sync] legacy push entry failed", local.id, legacyError);
-            summary.errors += 1;
+            recordSyncIssue(summary, "entries");
           }
         }
       }
@@ -568,7 +585,7 @@ async function deleteStaleChildren(
       summary.pulled += 1;
     } catch (error) {
       console.warn(`[sync] delete stale local ${table} failed`, row.remote_id, error);
-      summary.errors += 1;
+      recordSyncIssue(summary, table === "categories" ? "categories" : table === "quick_fills" ? "quickFills" : table === "overall_budgets" ? "budgets" : "recurringEntries");
     }
   }
 }
@@ -579,7 +596,7 @@ async function pullManagements(db: SQLiteDatabase, summary: SyncSummary, scope: 
     serverManagements = await listManagements({ signal });
   } catch (error) {
     console.warn("[sync] pull managements failed", error);
-    summary.errors += 1;
+    recordSyncIssue(summary, "wallets");
     return;
   }
 
@@ -610,7 +627,7 @@ async function pullManagements(db: SQLiteDatabase, summary: SyncSummary, scope: 
       }
     } catch (error) {
       console.warn("[sync] pull management failed", server.id, error);
-      summary.errors += 1;
+      recordSyncIssue(summary, "wallets");
     }
   }
 }
@@ -621,7 +638,7 @@ async function pullCategories(db: SQLiteDatabase, mgmt: ManagementLite, summary:
       serverList = await listCategories(mgmt.remote_id, { signal });
     } catch (error) {
       console.warn("[sync] pull categories failed", mgmt.remote_id, error);
-      summary.errors += 1;
+      recordSyncIssue(summary, "categories");
       return;
     }
   } else if (serverList === null) {
@@ -657,7 +674,7 @@ async function pullCategories(db: SQLiteDatabase, mgmt: ManagementLite, summary:
       }
     } catch (error) {
       console.warn("[sync] pull category failed", server.id, error);
-      summary.errors += 1;
+      recordSyncIssue(summary, "categories");
     }
   }
 
@@ -670,7 +687,7 @@ async function pullQuickFills(db: SQLiteDatabase, mgmt: ManagementLite, summary:
       serverList = await listQuickFills(mgmt.remote_id, { signal });
     } catch (error) {
       console.warn("[sync] pull quick fills failed", mgmt.remote_id, error);
-      summary.errors += 1;
+      recordSyncIssue(summary, "quickFills");
       return;
     }
   } else if (serverList === null) {
@@ -704,7 +721,7 @@ async function pullQuickFills(db: SQLiteDatabase, mgmt: ManagementLite, summary:
       }
     } catch (error) {
       console.warn("[sync] pull quick fill failed", server.id, error);
-      summary.errors += 1;
+      recordSyncIssue(summary, "quickFills");
     }
   }
 
@@ -717,7 +734,7 @@ async function pullOverallBudgets(db: SQLiteDatabase, mgmt: ManagementLite, summ
       serverList = await listOverallBudgets(mgmt.remote_id, { signal });
     } catch (error) {
       console.warn("[sync] pull overall budgets failed", mgmt.remote_id, error);
-      summary.errors += 1;
+      recordSyncIssue(summary, "budgets");
       return;
     }
   } else if (serverList === null) {
@@ -752,7 +769,7 @@ async function pullOverallBudgets(db: SQLiteDatabase, mgmt: ManagementLite, summ
       }
     } catch (error) {
       console.warn("[sync] pull overall budget failed", server.id, error);
-      summary.errors += 1;
+      recordSyncIssue(summary, "budgets");
     }
   }
 
@@ -765,7 +782,7 @@ async function pullRecurringEntries(db: SQLiteDatabase, mgmt: ManagementLite, su
       serverList = await listRecurringEntries(mgmt.remote_id, { signal });
     } catch (error) {
       console.warn("[sync] pull recurring entries failed", mgmt.remote_id, error);
-      summary.errors += 1;
+      recordSyncIssue(summary, "recurringEntries");
       return;
     }
   } else if (serverList === null) {
@@ -799,7 +816,7 @@ async function pullRecurringEntries(db: SQLiteDatabase, mgmt: ManagementLite, su
       }
     } catch (error) {
       console.warn("[sync] pull recurring entry failed", server.id, error);
-      summary.errors += 1;
+      recordSyncIssue(summary, "recurringEntries");
     }
   }
 
@@ -812,7 +829,7 @@ async function pullEntriesLegacy(db: SQLiteDatabase, mgmt: ManagementLite, summa
     serverEntries = await listAllEntries({ managementId: mgmt.remote_id }, { signal });
   } catch (error) {
     console.warn("[sync] pull entries failed", mgmt.remote_id, error);
-    summary.errors += 1;
+    recordSyncIssue(summary, "entries");
     return;
   }
   const returnedIds = new Set<string>();
@@ -849,7 +866,7 @@ async function pullEntriesLegacy(db: SQLiteDatabase, mgmt: ManagementLite, summa
       }
     } catch (error) {
       console.warn("[sync] pull entry failed", server.id, error);
-      summary.errors += 1;
+      recordSyncIssue(summary, "entries");
     }
   }
 
@@ -865,7 +882,7 @@ async function pullEntriesLegacy(db: SQLiteDatabase, mgmt: ManagementLite, summa
       summary.pulled += 1;
     } catch (error) {
       console.warn("[sync] delete stale local entry failed", row.remote_id, error);
-      summary.errors += 1;
+      recordSyncIssue(summary, "entries");
     }
   }
 }
@@ -1013,7 +1030,16 @@ export async function syncNow(db: SQLiteDatabase, options: SyncOptions = {}): Pr
     const generation = options.generation ?? getDbLockGeneration();
     const syncDb = createGenerationScopedDatabase(db, generation);
     const started = performance.now();
-    const summary: SyncSummary = { pushed: 0, pulled: 0, conflicts: 0, errors: 0, cashflowChanged: 0, lifeFlowChanged: 0, pages: 0 };
+    const summary: SyncSummary = {
+      pushed: 0,
+      pulled: 0,
+      conflicts: 0,
+      errors: 0,
+      cashflowChanged: 0,
+      lifeFlowChanged: 0,
+      pages: 0,
+      issueAreas: [],
+    };
     throwIfCancelled(signal);
     const scope = await buildSyncScope(syncDb);
 
@@ -1048,13 +1074,13 @@ export async function syncNow(db: SQLiteDatabase, options: SyncOptions = {}): Pr
         summary.lifeFlowChanged = lifeFlow.pushed + lifeFlow.pulled;
       } catch (error) {
         console.warn("[sync] lifeflow failed", error);
-        summary.errors += 1;
+        recordSyncIssue(summary, "lifeFlow");
       }
     })();
 
-    const prefetchFailed = (label: string, error: unknown) => {
+    const prefetchFailed = (label: string, area: SyncIssueArea, error: unknown) => {
       console.warn(`[sync] prefetch ${label} failed`, error);
-      summary.errors += 1;
+      recordSyncIssue(summary, area);
     };
 
     const preFetched = await Promise.all(
@@ -1062,22 +1088,22 @@ export async function syncNow(db: SQLiteDatabase, options: SyncOptions = {}): Pr
         const [categories, quickFills, overallBudgets, recurring] = await Promise.all([
           listCategories(mgmt.remote_id, { signal }).catch((error) => {
             if (signal?.aborted) throw error;
-            prefetchFailed("categories", error);
+            prefetchFailed("categories", "categories", error);
             return null;
           }),
           listQuickFills(mgmt.remote_id, { signal }).catch((error) => {
             if (signal?.aborted) throw error;
-            prefetchFailed("quick-fills", error);
+            prefetchFailed("quick-fills", "quickFills", error);
             return null;
           }),
           listOverallBudgets(mgmt.remote_id, { signal }).catch((error) => {
             if (signal?.aborted) throw error;
-            prefetchFailed("overall budgets", error);
+            prefetchFailed("overall budgets", "budgets", error);
             return null;
           }),
           listRecurringEntries(mgmt.remote_id, { signal }).catch((error) => {
             if (signal?.aborted) throw error;
-            prefetchFailed("recurring entries", error);
+            prefetchFailed("recurring entries", "recurringEntries", error);
             return null;
           }),
         ]);

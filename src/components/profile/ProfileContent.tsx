@@ -29,7 +29,7 @@ export function ProfileContent() {
   const auth = useAuth();
   const db = useSQLiteContext();
   const cashflowData = useCashflowData();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const sync = useSyncStatus();
   const updates = Updates.useUpdates();
   const [isCheckingForUpdate, setIsCheckingForUpdate] = useState(false);
@@ -163,13 +163,22 @@ export function ProfileContent() {
           : t("profile.updateStatusUpToDate");
   const syncActionLabel = sync.status === "syncing"
     ? t("profile.syncStatusSyncing")
-    : sync.status === "error"
+    : sync.status === "error" || sync.status === "warning"
       ? t("profile.syncActionRetry")
       : t("profile.syncActionNow");
-  const syncDetail = sync.status === "error"
-    ? t("profile.syncStatusError")
+  const issueAreas = sync.issueAreas ?? [];
+  const syncIssueLabels = issueAreas.map((area) =>
+    t(`profile.syncIssueAreas.${area}`),
+  );
+  const syncIssueList = syncIssueLabels.length < 2
+    ? (syncIssueLabels[0] ?? "")
+    : `${syncIssueLabels.slice(0, -1).join(", ")} ${i18n.language === "id" ? "dan" : "and"} ${syncIssueLabels[syncIssueLabels.length - 1]}`;
+  const syncDetail = sync.status === "error" && issueAreas.includes("connection")
+    ? t("profile.syncIssueConnection")
+    : sync.status === "error"
+      ? t("profile.syncStatusError")
     : sync.status === "warning"
-      ? t("profile.syncStatusPartial")
+      ? t("profile.syncIssueDetail", { areas: syncIssueList })
     : sync.status === "syncing"
       ? ""
       : t("profile.syncStatusLastSync", { time: formatRelativeTime(sync.lastSync) });

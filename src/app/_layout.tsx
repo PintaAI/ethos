@@ -27,6 +27,7 @@ import { withDbLock } from "@/lib/sync/dbLock";
 import { Platform, Pressable, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { IslandToastProvider } from "@/components/provider/IslandToast";
+import { SessionRecoveryPrompt } from "@/components/SessionRecoveryPrompt";
 
 configureForegroundNotifications();
 
@@ -106,6 +107,7 @@ function RootNavigator() {
     <View style={{ flex: 1, backgroundColor: appTheme.colors.background }}>
       <ThemeProvider value={themedNavigation}>
         <AuthProvider>
+          <SessionRecoveryPrompt />
           <CurrencyProvider>
             {databaseError ? (
                 <View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 16, padding: 24 }}>

@@ -37,6 +37,7 @@ export type Preferences = {
   appStoreReviewCompleted: boolean;
   appStoreReviewEntryCount: number;
   appStoreReviewLastPromptAt: string | null;
+  appUpdatePromptLastShownAt: string | null;
   cloudSyncEnabled: boolean;
   currency: string;
   recentCurrencies: string[];
@@ -65,6 +66,7 @@ const preferenceDefaults: Preferences = {
   appStoreReviewCompleted: false,
   appStoreReviewEntryCount: 0,
   appStoreReviewLastPromptAt: null,
+  appUpdatePromptLastShownAt: null,
   cloudSyncEnabled: true,
   currency: "IDR",
   recentCurrencies: [],
@@ -105,6 +107,7 @@ export async function clearPreferences(options?: { preserveOnboarding?: boolean 
     "appStoreReviewCompleted",
     "appStoreReviewEntryCount",
     "appStoreReviewLastPromptAt",
+    "appUpdatePromptLastShownAt",
   ]);
   const keys = (Object.keys(preferenceDefaults) as (keyof Preferences)[])
     .filter((key) => !devicePreferences.has(key))

@@ -5,7 +5,7 @@ import { useAuth } from "@/components/provider/AuthProvider";
 import { useCashflowData } from "@/data/cashflow/CashflowDataProvider";
 import { useLifeFlow } from "@/data/lifeflow/LifeFlowProvider";
 import { getPreference, setPreference } from "@/lib/preferences";
-import { syncNow } from "./syncEngine";
+import { syncNow, type SyncIssueArea } from "./syncEngine";
 import { getLastPulledAt } from "./syncStatus";
 import { isAutomaticSyncStale, syncRefreshDecision } from "./syncPolicy";
 import { DbOperationInvalidatedError, getDbLockGeneration, withDbLock } from "./dbLock";
@@ -17,6 +17,7 @@ export type SyncHook = {
   status: SyncStatus;
   lastSync: Date | null;
   cloudSyncEnabled: boolean;
+  issueAreas: SyncIssueArea[];
   setCloudSyncEnabled: (enabled: boolean) => Promise<void>;
   syncNow: () => Promise<void>;
 };
@@ -29,6 +30,7 @@ export function useSync(): SyncHook {
   const [status, setStatus] = useState<SyncStatus>("idle");
   const [lastSync, setLastSync] = useState<Date | null>(null);
   const [cloudSyncEnabled, setCloudSyncEnabledState] = useState<boolean | null>(null);
+  const [issueAreas, setIssueAreas] = useState<SyncIssueArea[]>([]);
   const runningRef = useRef(false);
 
   useEffect(() => {
@@ -47,6 +49,7 @@ export function useSync(): SyncHook {
     if (runningRef.current) return;
     runningRef.current = true;
     setStatus("syncing");
+    setIssueAreas([]);
     const generation = getDbLockGeneration();
     try {
       const summary = await syncNow(db, { generation });
@@ -60,9 +63,11 @@ export function useSync(): SyncHook {
       if (summary.errors > 0) {
         console.warn(`[sync] completed with ${summary.errors} error(s)`);
         setLastSync(completedAt);
+        setIssueAreas(summary.issueAreas);
         setStatus("warning");
       } else {
         setLastSync(completedAt);
+        setIssueAreas([]);
         setStatus("idle");
       }
     } catch (error) {
@@ -71,6 +76,7 @@ export function useSync(): SyncHook {
         return;
       }
       console.warn("[sync] syncNow failed", error);
+      setIssueAreas(["connection"]);
       setStatus("error");
     } finally {
       runningRef.current = false;
@@ -108,6 +114,7 @@ export function useSync(): SyncHook {
     status,
     lastSync,
     cloudSyncEnabled: cloudSyncEnabled === true,
+    issueAreas,
     setCloudSyncEnabled,
     syncNow: runSync,
   };
