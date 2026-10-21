@@ -62,6 +62,7 @@ export type EntryUpsertFields = {
   management_id: string;
   created_by_id: string | null;
   is_reconciliation: number;
+  is_investment_transfer: number;
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
@@ -104,6 +105,7 @@ export function serverEntryToLocal(
     management_id: managementId,
     created_by_id: null,
     is_reconciliation: 0,
+    is_investment_transfer: server.isInvestmentTransfer ? 1 : 0,
     created_at: server.createdAt ?? nowIso,
     updated_at: server.updatedAt ?? nowIso,
     deleted_at: null,

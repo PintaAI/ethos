@@ -109,6 +109,7 @@ export type ServerEntry = {
   category: string | null;
   date: string | null;
   io: Io | null;
+  isInvestmentTransfer?: boolean;
   createdById: string | null;
   createdAt: string;
   updatedAt?: string;

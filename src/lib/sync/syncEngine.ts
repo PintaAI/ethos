@@ -960,28 +960,40 @@ async function applyEntrySyncPage(
         continue;
       }
       if (!server.io) continue;
+      // Never clear a locally derived flag; the server only ever adds it.
+      const investmentFlag = server.isInvestmentTransfer ? 1 : 0;
       const values = [
         server.name, server.nominal, server.originalNominal, server.originalCurrency, server.exchangeRateToIdr,
         server.exchangeRateAt, server.categoryId ? categoryByRemote.get(server.categoryId) ?? null : null,
-        server.date ?? "", server.io, server.updatedAt, server.updatedAt, server.id,
+        server.date ?? "", server.io, investmentFlag, server.updatedAt, server.updatedAt, server.id,
       ];
       if (local) {
-        if (serverTime <= localTime && local.sync_status === "synced") continue;
+        if (serverTime <= localTime && local.sync_status === "synced") {
+          if (investmentFlag) {
+            const flagged = await txn.runAsync(
+              "UPDATE entries SET is_investment_transfer = 1 WHERE id = ? AND is_investment_transfer = 0",
+              local.id,
+            );
+            recordCashflowPull(summary, flagged.changes);
+          }
+          continue;
+        }
         const updated = await txn.runAsync(
           `UPDATE entries SET name = ?, nominal = ?, original_nominal = ?, original_currency = ?, exchange_rate_to_idr = ?,
-           exchange_rate_at = ?, category_id = ?, date = ?, io = ?, created_by_id = NULL, deleted_at = NULL,
-           sync_status = 'synced', updated_at = ?, last_synced_at = ? WHERE remote_id = ?`,
+           exchange_rate_at = ?, category_id = ?, date = ?, io = ?, is_investment_transfer = MAX(is_investment_transfer, ?),
+           created_by_id = NULL, deleted_at = NULL, sync_status = 'synced', updated_at = ?, last_synced_at = ? WHERE remote_id = ?`,
           ...values,
         );
         recordCashflowPull(summary, updated.changes);
       } else {
         await txn.runAsync(
           `INSERT INTO entries (id, remote_id, name, nominal, original_nominal, original_currency, exchange_rate_to_idr,
-           exchange_rate_at, category_id, date, io, management_id, created_by_id, is_reconciliation, created_at, updated_at,
-           deleted_at, sync_status, last_synced_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, ?, ?, NULL, 'synced', ?)`,
+           exchange_rate_at, category_id, date, io, management_id, created_by_id, is_reconciliation, is_investment_transfer,
+           created_at, updated_at, deleted_at, sync_status, last_synced_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, ?, ?, ?, NULL, 'synced', ?)`,
           `entry-${server.id}`, server.id, server.name, server.nominal, server.originalNominal, server.originalCurrency,
           server.exchangeRateToIdr, server.exchangeRateAt, server.categoryId ? categoryByRemote.get(server.categoryId) ?? null : null,
-          server.date ?? "", server.io, mgmt.id, server.createdAt, server.updatedAt, server.updatedAt,
+          server.date ?? "", server.io, mgmt.id, investmentFlag, server.createdAt, server.updatedAt, server.updatedAt,
         );
         recordCashflowPull(summary, 1);
       }

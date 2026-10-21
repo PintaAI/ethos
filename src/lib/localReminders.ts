@@ -277,7 +277,7 @@ async function evaluateBudgetAlertsAsync(db: SQLiteDatabase, threshold: number, 
     const total = rule.categoryId
       ? await db.getFirstAsync<{ total: number }>(
           `SELECT COALESCE(SUM(nominal), 0) AS total FROM entries
-           WHERE deleted_at IS NULL AND io = 'Expenses' AND management_id = ? AND category_id = ? AND date BETWEEN ? AND ?`,
+           WHERE deleted_at IS NULL AND io = 'Expenses' AND is_investment_transfer = 0 AND management_id = ? AND category_id = ? AND date BETWEEN ? AND ?`,
           rule.managementId,
           rule.categoryId,
           range.start,
@@ -285,7 +285,7 @@ async function evaluateBudgetAlertsAsync(db: SQLiteDatabase, threshold: number, 
         )
       : await db.getFirstAsync<{ total: number }>(
           `SELECT COALESCE(SUM(nominal), 0) AS total FROM entries
-           WHERE deleted_at IS NULL AND io = 'Expenses' AND management_id = ? AND date BETWEEN ? AND ?`,
+           WHERE deleted_at IS NULL AND io = 'Expenses' AND is_investment_transfer = 0 AND management_id = ? AND date BETWEEN ? AND ?`,
           rule.managementId,
           range.start,
           range.end,

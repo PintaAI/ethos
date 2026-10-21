@@ -29,7 +29,7 @@ export default function CategoryEntriesFormSheet() {
 
   const categoryEntries = useMemo(
     () => entries
-      .filter((entry) => entry.category === category && entry.io === "Expenses")
+      .filter((entry) => entry.category === category && entry.io === "Expenses" && !entry.isInvestmentTransfer)
       .filter((entry) => !from || entry.date >= from)
       .filter((entry) => !to || entry.date <= to)
       .sort((a, b) => b.date.localeCompare(a.date)),

@@ -6,7 +6,7 @@ import { migratePersonalLifeFlow } from "./lifeflowPersonalMigration";
 import { toDateKey } from "@/lib/date";
 import { initializeSyncStorage } from "@/lib/sync/syncStorage";
 
-const DATABASE_VERSION = 27;
+const DATABASE_VERSION = 28;
 
 async function hasColumn(db: SQLiteDatabase, table: string, column: string) {
   const columns = await db.getAllAsync<{ name: string }>(`PRAGMA table_info(${table})`);
@@ -737,6 +737,33 @@ export async function migrateCashflowDatabase(db: SQLiteDatabase) {
       await txn.execAsync("PRAGMA user_version = 27");
     });
     currentVersion = 27;
+  }
+
+  if (currentVersion < 28) {
+    await db.withExclusiveTransactionAsync(async (txn) => {
+      if ((await txn.getFirstAsync<{ user_version: number }>("PRAGMA user_version"))!.user_version >= 28) return;
+      if (!(await hasColumn(txn, "entries", "is_investment_transfer"))) {
+        await txn.execAsync("ALTER TABLE entries ADD COLUMN is_investment_transfer INTEGER NOT NULL DEFAULT 0;");
+      }
+      // Transfers into or out of an investment wallet move money, not income/expenses.
+      await txn.execAsync(`
+        UPDATE entries SET is_investment_transfer = 1
+        WHERE management_id IN (SELECT id FROM managements WHERE category = 'INVESTMENT')
+          AND (name LIKE 'Transfer to %' OR name LIKE 'Transfer from %'
+            OR category_id IN (SELECT id FROM categories WHERE name IN ('Transfer In', 'Transfer Out')));
+        UPDATE entries SET is_investment_transfer = 1
+        WHERE EXISTS (
+          SELECT 1 FROM managements m
+          WHERE m.category = 'INVESTMENT' AND m.id <> entries.management_id
+            AND (entries.name IN ('Transfer to ' || m.name, 'Transfer from ' || m.name)
+              OR substr(entries.name, 1, length('Transfer to ' || m.name) + 3) = 'Transfer to ' || m.name || ' · '
+              OR substr(entries.name, 1, length('Transfer from ' || m.name) + 3) = 'Transfer from ' || m.name || ' · ')
+        );
+        DELETE FROM app_preferences WHERE key LIKE 'entry_sync_v1:%:cursor';
+        PRAGMA user_version = 28;
+      `);
+    });
+    currentVersion = 28;
   }
 
   // An older OTA must not lower the marker of a newer, compatible database.

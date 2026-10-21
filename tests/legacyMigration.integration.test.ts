@@ -65,7 +65,7 @@ test("two startup migrators recheck the committed version before replacing table
   };
   await Promise.all([migrateCashflowDatabase(db),migrateCashflowDatabase(db)]);
   expect(sqlite.query("SELECT name FROM items WHERE id='read'").get().name).toBe("Read");
-  expect(sqlite.query("PRAGMA user_version").get().user_version).toBe(27);
+  expect(sqlite.query("PRAGMA user_version").get().user_version).toBe(28);
   expect(sqlite.query("PRAGMA integrity_check").get().integrity_check).toBe("ok");
  }finally{sqlite.close();}
 });

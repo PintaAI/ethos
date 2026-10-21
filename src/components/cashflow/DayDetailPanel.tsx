@@ -33,7 +33,7 @@ export function DayDetailPanel({ date, entries, onEntryPress }: DayDetailPanelPr
   const borderColor = appTheme.isDark ? "rgba(255,255,255,0.1)" : "rgba(15,23,42,0.08)";
 
   const total = useMemo(
-    () => entries.reduce((sum, e) => sum + (e.io === "Income" ? e.nominal : -e.nominal), 0),
+    () => entries.reduce((sum, e) => (e.isInvestmentTransfer ? sum : sum + (e.io === "Income" ? e.nominal : -e.nominal)), 0),
     [entries],
   );
 

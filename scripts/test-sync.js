@@ -10,6 +10,7 @@ const files = [
   "tests/lifeflowIncremental.integration.test.ts",
   "tests/legacyMigration.integration.test.ts",
   "src/data/cashflow/schemaCompatibility.test.ts",
+  "src/data/cashflow/investmentTransfers.test.ts",
   "src/data/cashflow/lifeflowUnifiedMigration.test.ts",
   "src/data/cashflow/lifeflowPersonalMigration.test.ts",
   "src/data/lifeflow/unifiedRepository.test.ts",

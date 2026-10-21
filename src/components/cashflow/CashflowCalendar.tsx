@@ -226,6 +226,7 @@ export function CashflowCalendar({ entries }: CashflowCalendarProps) {
       if (!entry.date) continue;
       const dayList = data[entry.date] = data[entry.date] || { entries: [], income: 0, expenses: 0 };
       dayList.entries.push(entry);
+      if (entry.isInvestmentTransfer) continue;
       if (entry.io === "Income") dayList.income += entry.nominal;
       else dayList.expenses += entry.nominal;
     }

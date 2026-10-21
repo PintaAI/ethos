@@ -34,6 +34,7 @@ export type CashflowEntry = {
   createdBy: string | null;
   date: string;
   io: IOType;
+  isInvestmentTransfer?: boolean;
 };
 
 type CashflowTableProps = {

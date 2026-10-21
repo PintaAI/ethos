@@ -59,6 +59,7 @@ type EntryRow = {
   created_by: string | null;
   date: string;
   io: "Income" | "Expenses";
+  is_investment_transfer: number;
 };
 
 type ManagementMemberRow = {
@@ -193,6 +194,7 @@ function mapEntry(row: EntryRow): CashflowEntry {
     createdBy: row.created_by,
     date: row.date,
     io: row.io,
+    isInvestmentTransfer: row.is_investment_transfer === 1,
   };
 }
 
@@ -509,7 +511,7 @@ export async function deleteRecurringEntry(db: SQLiteDatabase, managementId: str
 
 export async function listEntries(db: SQLiteDatabase, managementId: string): Promise<CashflowEntry[]> {
   const rows = await db.getAllAsync<EntryRow>(
-    `SELECT e.id, e.name, e.nominal, e.original_nominal, e.original_currency, e.exchange_rate_to_idr, e.exchange_rate_at, e.category_id, c.name AS category, c.color AS category_color, c.icon AS category_icon, u.name AS created_by, e.date, e.io
+    `SELECT e.id, e.name, e.nominal, e.original_nominal, e.original_currency, e.exchange_rate_to_idr, e.exchange_rate_at, e.category_id, c.name AS category, c.color AS category_color, c.icon AS category_icon, u.name AS created_by, e.date, e.io, e.is_investment_transfer
      FROM entries e
      LEFT JOIN categories c ON c.id = e.category_id AND c.deleted_at IS NULL
      LEFT JOIN users u ON u.id = e.created_by_id AND u.deleted_at IS NULL
@@ -914,13 +916,18 @@ export async function deleteEntriesBulk(db: SQLiteDatabase, managementId: string
   });
 }
 
-async function insertEntry(db: EntryWriter, managementId: string, input: CreateEntryInput, createdAt = nowIso()) {
+async function insertEntry(
+  db: EntryWriter,
+  managementId: string,
+  input: CreateEntryInput & { isInvestmentTransfer?: boolean },
+  createdAt = nowIso(),
+) {
   const user = await db.getFirstAsync<{ id: string }>("SELECT id FROM users WHERE deleted_at IS NULL ORDER BY created_at LIMIT 1");
   await db.runAsync(
     `INSERT INTO entries (
        id, name, nominal, original_nominal, original_currency, exchange_rate_to_idr, exchange_rate_at, category_id, date, io,
-       management_id, created_by_id, created_at, updated_at, sync_status
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
+       management_id, created_by_id, is_investment_transfer, created_at, updated_at, sync_status
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
     createId("entry"),
     input.name.trim() || (input.io === "Income" ? "Income" : "Expense"),
     input.nominal,
@@ -933,6 +940,7 @@ async function insertEntry(db: EntryWriter, managementId: string, input: CreateE
     input.io,
     managementId,
     user?.id ?? null,
+    input.isInvestmentTransfer ? 1 : 0,
     createdAt,
     createdAt,
   );
@@ -949,15 +957,16 @@ export async function createTransfer(db: SQLiteDatabase, input: CreateTransferIn
   if (input.nominal <= 0) throw new Error("Enter an amount before transferring.");
 
   await db.withExclusiveTransactionAsync(async (txn) => {
-    const rows = await txn.getAllAsync<Pick<ManagementRow, "id" | "name" | "balance">>(
+    const rows = await txn.getAllAsync<Pick<ManagementRow, "id" | "name" | "category" | "balance">>(
       `SELECT
          m.id,
          m.name,
+         m.category,
          COALESCE(SUM(CASE WHEN e.io = 'Income' THEN e.nominal ELSE -e.nominal END), 0) AS balance
        FROM managements m
        LEFT JOIN entries e ON e.management_id = m.id AND e.deleted_at IS NULL
        WHERE m.id IN (?, ?) AND m.deleted_at IS NULL
-       GROUP BY m.id, m.name`,
+       GROUP BY m.id, m.name, m.category`,
       input.fromManagementId,
       input.toManagementId,
     );
@@ -975,6 +984,7 @@ export async function createTransfer(db: SQLiteDatabase, input: CreateTransferIn
       exchangeRateAt: input.exchangeRateAt ?? createdAt,
     };
     const noteSuffix = note ? ` · ${note}` : "";
+    const isInvestmentTransfer = fromManagement.category === "INVESTMENT" || toManagement.category === "INVESTMENT";
 
     await insertEntry(txn, input.fromManagementId, {
       name: `Transfer to ${toManagement.name}${noteSuffix}`,
@@ -982,6 +992,7 @@ export async function createTransfer(db: SQLiteDatabase, input: CreateTransferIn
       categoryId: null,
       date: input.date,
       io: "Expenses",
+      isInvestmentTransfer,
       ...metadata,
     }, createdAt);
 
@@ -991,6 +1002,7 @@ export async function createTransfer(db: SQLiteDatabase, input: CreateTransferIn
       categoryId: null,
       date: input.date,
       io: "Income",
+      isInvestmentTransfer,
       ...metadata,
     }, createdAt);
   });
@@ -1023,7 +1035,14 @@ export function buildActivity(entries: CashflowEntry[], daysBack = 182): Activit
   };
 }
 
-export function buildStats(entries: CashflowEntry[], locale = "id-ID"): CashflowStats {
+// Investment transfers move money between the user's own wallets, so they are
+// excluded from income/expense summaries (wallet balances still include them).
+export function excludeInvestmentTransfers(entries: CashflowEntry[]) {
+  return entries.some((entry) => entry.isInvestmentTransfer) ? entries.filter((entry) => !entry.isInvestmentTransfer) : entries;
+}
+
+export function buildStats(allEntries: CashflowEntry[], locale = "id-ID"): CashflowStats {
+  const entries = excludeInvestmentTransfers(allEntries);
   if (entries.length === 0) return EMPTY_STATS;
 
   const now = new Date();
@@ -1092,7 +1111,8 @@ export function buildStats(entries: CashflowEntry[], locale = "id-ID"): Cashflow
   };
 }
 
-export function buildAnalytics(entries: CashflowEntry[], categories: CashflowCategory[], locale = "id-ID"): CashflowAnalytics {
+export function buildAnalytics(allEntries: CashflowEntry[], categories: CashflowCategory[], locale = "id-ID"): CashflowAnalytics {
+  const entries = excludeInvestmentTransfers(allEntries);
   const colorByCategory = new Map(categories.map((category) => [category.name, category.color ?? undefined]));
   const byCategory = new Map<string, { total: number; count: number }>();
   const byMonth = new Map<string, { income: number; expenses: number }>();
