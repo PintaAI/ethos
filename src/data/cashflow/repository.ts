@@ -1043,7 +1043,9 @@ export function excludeInvestmentTransfers(entries: CashflowEntry[]) {
 
 export function buildStats(allEntries: CashflowEntry[], locale = "id-ID"): CashflowStats {
   const entries = excludeInvestmentTransfers(allEntries);
-  if (entries.length === 0) return EMPTY_STATS;
+  // The balance is the wallet's real balance, investment transfers included.
+  const balance = allEntries.reduce((sum, entry) => sum + (entry.io === "Income" ? entry.nominal : -entry.nominal), 0);
+  if (entries.length === 0) return { ...EMPTY_STATS, balance };
 
   const now = new Date();
   const monthPrefix = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
@@ -1088,7 +1090,7 @@ export function buildStats(allEntries: CashflowEntry[], locale = "id-ID"): Cashf
   return {
     totalIncome,
     totalExpenses,
-    balance: totalIncome - totalExpenses,
+    balance,
     currentDay: {
       income: dayIncome,
       expenses: dayExpenses,

@@ -146,7 +146,8 @@ export function CashflowStatsCard({ stats, hideMoreButton = false, managementNam
       : statsPeriod === "monthly"
         ? stats.currentMonth
         : { income: stats.totalIncome, expenses: stats.totalExpenses };
-  const periodBalance = periodStats.income - periodStats.expenses;
+  // All-time shows the real wallet balance, which still counts investment transfers.
+  const periodBalance = statsPeriod === "allTime" ? stats.balance : periodStats.income - periodStats.expenses;
   const balanceText = showBalance ? format(periodBalance, { compact: true }) : "••••••";
   const balancePeriodLabel = t(`analytics.${statsPeriod}`);
   const topExpenseCategories = isLoading && stats.topExpenseCategories.length === 0

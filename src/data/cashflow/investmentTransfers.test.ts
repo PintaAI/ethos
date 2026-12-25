@@ -11,7 +11,7 @@ const entry = (id, io, nominal, isInvestmentTransfer = false) => ({
   exchangeRateToIdr: null, exchangeRateAt: null,
 });
 
-test("investment transfers are excluded from income and expense summaries", () => {
+test("investment transfers are excluded from income and expense summaries but not the balance", () => {
   const entries = [
     entry("salary", "Income", 1000),
     entry("lunch", "Expenses", 100),
@@ -19,7 +19,9 @@ test("investment transfers are excluded from income and expense summaries", () =
     entry("from-stocks", "Income", 200, true),
   ];
   const stats = buildStats(entries);
-  expect([stats.totalIncome, stats.totalExpenses, stats.balance]).toEqual([1000, 100, 900]);
+  expect([stats.totalIncome, stats.totalExpenses]).toEqual([1000, 100]);
+  // The balance is the real wallet balance: 1000 - 100 - 500 + 200.
+  expect(stats.balance).toBe(600);
   const analytics = buildAnalytics(entries, []);
   expect(analytics.summary).toEqual({ totalIncome: 1000, totalExpenses: 100, balance: 900, entryCount: 2 });
   expect(analytics.byMonth).toEqual([{ month: "2020-01", monthLabel: expect.any(String), income: 1000, expenses: 100 }]);
