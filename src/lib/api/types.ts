@@ -93,6 +93,7 @@ export type ServerRecurringEntry = {
   monthOfYear: number | null;
   endDate: string | null;
   lastGenerated: string | null;
+  active?: boolean;
   managementId: string;
   createdAt: string;
   updatedAt?: string;
@@ -154,6 +155,8 @@ export type EntrySyncMutation = {
   operation: "create" | "update" | "delete";
   entryId?: string;
   clientId?: string;
+  /** Untouched automatic entry: keep whatever the server already has under this id. */
+  ifAbsent?: boolean;
   data?: Omit<CreateEntryBody, "clientId" | "managementId" | "category"> & { categoryId?: string | null };
 };
 

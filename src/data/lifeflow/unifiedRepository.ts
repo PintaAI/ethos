@@ -1,5 +1,5 @@
 import type { SQLiteDatabase } from "expo-sqlite";
-import { assertValidItem, assertValidLocalDate, recurrenceAppliesOnDate } from "./itemRecurrence";
+import { assertValidItem, assertValidLocalDate, recurrenceAppliesOnDate, recurrenceSignature } from "./itemRecurrence";
 import { persistJournalEnabled } from "./journalPreference";
 import { SYSTEM_ITEM_ANCHOR_DATE, SYSTEM_ITEM_ANCHOR_TIMESTAMP } from "./systemItems";
 import type {
@@ -257,10 +257,6 @@ async function insertItem(db: SQLiteDatabase, item: Item) {
   );
 }
 
-function recurrenceKey(item: Pick<Item, "startsOn" | "recurrence">) {
-  return JSON.stringify([item.startsOn, item.recurrence]);
-}
-
 export async function updateItem(db: SQLiteDatabase, id: string, input: UpdateItemInput, resetHistory = false): Promise<void> {
   const row = await db.getFirstAsync<ItemRow>("SELECT * FROM items WHERE id = ?", id);
   if (!row) throw new Error("Item not found.");
@@ -268,7 +264,9 @@ export async function updateItem(db: SQLiteDatabase, id: string, input: UpdateIt
   if (current.systemType) throw new Error("System items cannot be edited.");
   const next = { ...current, ...input };
   assertValidItem(next, next.startsOn, next.recurrence);
-  const recurrenceChanged = recurrenceKey(current) !== recurrenceKey(next);
+  const recurrenceChanged = recurrenceSignature(current) !== recurrenceSignature(next);
+  // Keep the stored weekday order: a reordering alone must not look like a new pattern.
+  if (!recurrenceChanged) next.recurrence = current.recurrence;
   if (recurrenceChanged && !resetHistory) throw new Error("Changing recurrence requires resetHistory confirmation.");
   await db.withExclusiveTransactionAsync(async (txn) => {
     if (recurrenceChanged) {

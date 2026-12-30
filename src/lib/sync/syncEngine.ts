@@ -494,6 +494,11 @@ async function pushRecurringEntries(db: SQLiteDatabase, summary: SyncSummary, sc
   }
 }
 
+/** Generated from a rule and never edited, so another device's copy is equally valid. */
+function isUntouchedAutomaticEntry(local: EntryRow) {
+  return !local.remote_id && local.id.startsWith("auto-") && local.created_at === local.updated_at;
+}
+
 async function pushEntries(db: SQLiteDatabase, summary: SyncSummary, scope: SyncScope, signal?: AbortSignal): Promise<void> {
   const dirty = (await listDirty(db, "entries")).filter((row) =>
     scope.localManagementIds.has(String(row.management_id)),
@@ -525,6 +530,7 @@ async function pushEntries(db: SQLiteDatabase, summary: SyncSummary, scope: Sync
       operation: local.remote_id ? "update" as const : "create" as const,
       entryId: local.remote_id ?? undefined,
       clientId: local.remote_id ? undefined : local.id,
+      ...(isUntouchedAutomaticEntry(local) ? { ifAbsent: true } : {}),
       data: { ...syncData, categoryId: category?.remote_id ?? null },
     };
     prepared.push({
@@ -924,9 +930,13 @@ async function applyEntrySyncPage(
     const localRows = pageRemoteIds.length === 0
       ? []
       : await txn.getAllAsync<{ id: string; remote_id: string; updated_at: string; sync_status: string }>(
-          `SELECT id, remote_id, updated_at, sync_status FROM entries
-           WHERE management_id = ? AND remote_id IN (${sqlitePlaceholders(pageRemoteIds.length)})`,
+          // A local create whose upload is still unacknowledged has no remote_id
+          // yet, but the server already stores it under the local id.
+          `SELECT id, COALESCE(remote_id, id) AS remote_id, updated_at, sync_status FROM entries
+           WHERE management_id = ? AND (remote_id IN (${sqlitePlaceholders(pageRemoteIds.length)})
+             OR (remote_id IS NULL AND id IN (${sqlitePlaceholders(pageRemoteIds.length)})))`,
           mgmt.id,
+          ...pageRemoteIds,
           ...pageRemoteIds,
         );
     const localByRemote = new Map(localRows.map((row) => [row.remote_id, row]));

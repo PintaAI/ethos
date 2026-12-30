@@ -4,7 +4,7 @@ import { useSQLiteContext } from "expo-sqlite";
 import { AppState } from "react-native";
 
 import { addDaysToDateKey, toDateKey } from "@/lib/date";
-import { reconcileItemOccurrenceNotificationsAsync } from "@/lib/timeBoxNotifications";
+import { reconcileLifeFlowNotificationsAsync } from "@/lib/lifeflowNotifications";
 import { withDbLock } from "@/lib/sync/dbLock";
 import {
   cancelEventOccurrence as cancelOccurrenceRecord, createItem as createItemRecord,
@@ -38,6 +38,9 @@ export type LifeFlowContextValue = {
   restoreEventOccurrence: (itemId: string, originalDate: string) => Promise<void>;
 };
 
+/** "prompt" may show the system permission dialog; "silent" never does. */
+type NotificationMode = "prompt" | "silent";
+
 const LifeFlowContext = createContext<LifeFlowContextValue | null>(null);
 
 export function LifeFlowProvider({ children }: { children: ReactNode }) {
@@ -48,7 +51,13 @@ export function LifeFlowProvider({ children }: { children: ReactNode }) {
   const [exceptions, setExceptions] = useState<ItemException[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const refresh = useCallback(async (reconcileNotifications = false) => {
+  const reconcileNotifications = useCallback(async (mode: NotificationMode) => {
+    await reconcileLifeFlowNotificationsAsync(db, { requestPermission: mode === "prompt" }).catch((error) => {
+      console.warn("Failed to reconcile item notifications", error);
+    });
+  }, [db]);
+
+  const refresh = useCallback(async (notifications: NotificationMode) => {
     const recordedCheckIn = await withDbLock(async () => {
       const currentDate = toDateKey(new Date());
       setToday(currentDate);
@@ -60,19 +69,15 @@ export function LifeFlowProvider({ children }: { children: ReactNode }) {
       setItems(nextItems);
       setHabitLogs(nextLogs);
       setExceptions(nextExceptions);
-      if (reconcileNotifications) {
-        await reconcileItemOccurrenceNotificationsAsync(resolveItemOccurrences(currentDate, 14, nextItems, nextExceptions, nextLogs)).catch((error) => {
-          console.warn("Failed to reconcile item notifications", error);
-        });
-      }
+      await reconcileNotifications(notifications);
       return recordedCheckIn;
     });
     if (recordedCheckIn) notifySyncMutation();
-  }, [db]);
+  }, [db, reconcileNotifications]);
 
   useEffect(() => {
     const timeout = setTimeout(() => {
-      void refresh(true)
+      void refresh("prompt")
         .catch((error) => console.warn("Failed to load lifeflow data", error))
         .finally(() => setLoading(false));
     }, 0);
@@ -82,7 +87,7 @@ export function LifeFlowProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (state) => {
       if (state !== "active") return;
-      void refresh().catch((error) => console.warn("Failed to refresh lifeflow data", error));
+      void refresh("silent").catch((error) => console.warn("Failed to refresh lifeflow data", error));
     });
     return () => subscription.remove();
   }, [refresh]);
@@ -92,12 +97,12 @@ export function LifeFlowProvider({ children }: { children: ReactNode }) {
     const nextMidnight = new Date(now);
     nextMidnight.setHours(24, 0, 0, 0);
     const timeout = setTimeout(() => {
-      void refresh(true).catch((error) => console.warn("Failed to refresh after date change", error));
+      void refresh("prompt").catch((error) => console.warn("Failed to refresh after date change", error));
     }, nextMidnight.getTime() - now.getTime() + 1000);
     return () => clearTimeout(timeout);
   }, [refresh, today]);
 
-  const refreshFromSync = useCallback(() => refresh(true), [refresh]);
+  const refreshFromSync = useCallback(() => refresh("prompt"), [refresh]);
 
   const value: LifeFlowContextValue = {
     today,
@@ -110,11 +115,11 @@ export function LifeFlowProvider({ children }: { children: ReactNode }) {
     refresh: refreshFromSync,
     createItem: async (input) => {
       const created = await withSyncMutation(() => createItemRecord(db, input));
-      await refresh();
+      await refresh("prompt");
       return created;
     },
-    updateItem: async (id, input, resetHistory) => { await withSyncMutation(() => updateItemRecord(db, id, input, resetHistory)); await refresh(true); },
-    deleteItem: async (id) => { await withSyncMutation(() => deleteItemRecord(db, id)); await refresh(true); },
+    updateItem: async (id, input, resetHistory) => { await withSyncMutation(() => updateItemRecord(db, id, input, resetHistory)); await refresh("prompt"); },
+    deleteItem: async (id) => { await withSyncMutation(() => deleteItemRecord(db, id)); await refresh("prompt"); },
     setHabitCompleted: async (itemId, date, completed) => {
       const now = new Date().toISOString();
       setHabitLogs((current) => {
@@ -125,21 +130,24 @@ export function LifeFlowProvider({ children }: { children: ReactNode }) {
       });
 
       try {
-        await withSyncMutation(() => setUnifiedHabitCompleted(db, itemId, date, completed));
+        await withSyncMutation(async () => {
+          await setUnifiedHabitCompleted(db, itemId, date, completed);
+          await reconcileNotifications("silent");
+        });
       } catch (error) {
-        await refresh().catch((refreshError) => console.warn("Failed to roll back optimistic habit update", refreshError));
+        await refresh("silent").catch((refreshError) => console.warn("Failed to roll back optimistic habit update", refreshError));
         throw error;
       }
     },
     recordJournalActivity: async () => {
       await withSyncMutation(() => recordUnifiedJournalActivity(db, toDateKey(new Date())));
-      await refresh();
+      await refresh("silent");
     },
-    recordAppCheckIn: async () => { await withSyncMutation(() => ensureAppCheckInItem(db, toDateKey(new Date()))); await refresh(); },
-    setJournalItemEnabled: async (enabled) => { await withSyncMutation(() => setJournalEnabledRecord(db, enabled, toDateKey(new Date()))); await refresh(); },
-    overrideEventOccurrence: async (input) => { await withSyncMutation(() => overrideOccurrenceRecord(db, input)); await refresh(true); },
-    cancelEventOccurrence: async (id, date) => { await withSyncMutation(() => cancelOccurrenceRecord(db, id, date)); await refresh(true); },
-    restoreEventOccurrence: async (id, date) => { await withSyncMutation(() => restoreOccurrenceRecord(db, id, date)); await refresh(true); },
+    recordAppCheckIn: async () => { await withSyncMutation(() => ensureAppCheckInItem(db, toDateKey(new Date()))); await refresh("silent"); },
+    setJournalItemEnabled: async (enabled) => { await withSyncMutation(() => setJournalEnabledRecord(db, enabled, toDateKey(new Date()))); await refresh("silent"); },
+    overrideEventOccurrence: async (input) => { await withSyncMutation(() => overrideOccurrenceRecord(db, input)); await refresh("prompt"); },
+    cancelEventOccurrence: async (id, date) => { await withSyncMutation(() => cancelOccurrenceRecord(db, id, date)); await refresh("prompt"); },
+    restoreEventOccurrence: async (id, date) => { await withSyncMutation(() => restoreOccurrenceRecord(db, id, date)); await refresh("prompt"); },
   };
 
   return <LifeFlowContext value={value}>{children}</LifeFlowContext>;

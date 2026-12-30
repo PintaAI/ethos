@@ -25,7 +25,7 @@ import type {
   UpdateManagementInput,
 } from "./types";
 import type { CategoryHistoryItem } from "./categorySuggestions";
-import { takeDueRecurringDates } from "./recurringMaterialization";
+import { InvalidRecurringScheduleError, recurringEntryId, resolveRecurringRule, takeDueRecurringDates } from "./recurringMaterialization";
 import { deleteOwnedWalletImage } from "@/lib/walletImages";
 
 export { getActiveManagementId, setActiveManagementId } from "./activeManagementRepository";
@@ -98,6 +98,7 @@ type QuickFillRow = {
 
 type RecurringEntryRow = {
   id: string;
+  remote_id: string | null;
   name: string;
   nominal: number;
   category_id: string | null;
@@ -105,6 +106,10 @@ type RecurringEntryRow = {
   io: "Income" | "Expenses";
   frequency: RecurringFrequency;
   next_date: string;
+  day_of_week: number | null;
+  day_of_month: number | null;
+  month_of_year: number | null;
+  end_date: string | null;
 };
 
 type EntryWriter = Pick<SQLiteDatabase, "getFirstAsync" | "runAsync">;
@@ -322,14 +327,22 @@ export async function listQuickFills(db: SQLiteDatabase, managementId: string): 
 
 export async function listRecurringEntries(db: SQLiteDatabase, managementId: string): Promise<CashflowRecurringEntry[]> {
   const rows = await db.getAllAsync<RecurringEntryRow>(
-    `SELECT id, name, nominal, category_id, management_id, io, frequency, next_date
-     FROM recurring_entries
+    `SELECT * FROM recurring_entries
      WHERE management_id = ? AND deleted_at IS NULL
      ORDER BY next_date ASC, created_at ASC`,
     managementId,
   );
 
   return rows.map(mapRecurringEntry);
+}
+
+/** Only the fields the frequency uses, as the server stores them. */
+function recurringDayColumns(rule: ReturnType<typeof resolveRecurringRule>) {
+  return [
+    rule.frequency === "weekly" ? rule.dayOfWeek : null,
+    rule.frequency === "monthly" || rule.frequency === "yearly" ? rule.dayOfMonth : null,
+    rule.frequency === "yearly" ? rule.monthOfYear : null,
+  ];
 }
 
 type MaterializeRecurringOptions = {
@@ -344,9 +357,9 @@ async function materializeDueRecurringEntriesWithWriter(
 ) {
   const today = toDateKey(new Date());
   const rows = await db.getAllAsync<RecurringEntryRow>(
-    `SELECT id, name, nominal, category_id, management_id, io, frequency, next_date
-     FROM recurring_entries
-     WHERE management_id = ? AND deleted_at IS NULL AND next_date <= ?
+    `SELECT * FROM recurring_entries
+     WHERE management_id = ? AND deleted_at IS NULL AND active = 1 AND next_date <= ?
+       AND (end_date IS NULL OR next_date <= end_date)
      ORDER BY next_date ASC, created_at ASC`,
     managementId,
     today,
@@ -356,17 +369,39 @@ async function materializeDueRecurringEntriesWithWriter(
 
   for (const row of rows) {
     if (materialized.length >= limit || options.shouldCancel?.()) break;
-    const batch = takeDueRecurringDates(row.next_date, row.frequency, today, limit - materialized.length);
+    const throughDate = row.end_date && row.end_date < today ? row.end_date : today;
+    let batch: ReturnType<typeof takeDueRecurringDates>;
+    try {
+      batch = takeDueRecurringDates(row.next_date, {
+        frequency: row.frequency, dayOfWeek: row.day_of_week, dayOfMonth: row.day_of_month, monthOfYear: row.month_of_year,
+      }, throughDate, limit - materialized.length);
+    } catch (error) {
+      if (!(error instanceof InvalidRecurringScheduleError)) throw error;
+      // One malformed rule must not stop the wallet from loading.
+      console.warn("[recurring] skipped invalid rule", row.id, error);
+      continue;
+    }
 
     for (const entryDate of batch.dates) {
       if (options.shouldCancel?.()) throw new Error("Recurring entry materialization expired");
-      await createEntry(db, managementId, {
+      const entryId = recurringEntryId(row.remote_id ?? row.id, entryDate);
+      // Already here from the web or another phone (also when deleted), or
+      // recorded with a random id by an older app version.
+      const recorded = await db.getFirstAsync(
+        `SELECT 1 FROM entries WHERE id = ? OR remote_id = ?
+           OR (management_id = ? AND date = ? AND name = ? AND nominal = ? AND io = ? AND deleted_at IS NULL
+             AND COALESCE(remote_id, id) NOT LIKE 'auto-%')
+         LIMIT 1`,
+        entryId, entryId, managementId, entryDate, row.name, row.nominal, row.io,
+      );
+      if (recorded) continue;
+      await insertEntry(db, managementId, {
         name: row.name,
         nominal: row.nominal,
         categoryId: row.category_id,
         date: entryDate,
         io: row.io,
-      });
+      }, nowIso(), entryId);
       materialized.push({
         recurringEntryId: row.id,
         managementId,
@@ -378,10 +413,14 @@ async function materializeDueRecurringEntriesWithWriter(
     await db.runAsync(
       `UPDATE recurring_entries SET
          next_date = ?,
+         day_of_week = ?,
+         day_of_month = ?,
+         month_of_year = ?,
          updated_at = ?,
          sync_status = CASE WHEN sync_status = 'pending' THEN 'pending' ELSE 'updated' END
        WHERE id = ? AND management_id = ? AND deleted_at IS NULL`,
       batch.nextDate,
+      ...recurringDayColumns(batch.rule),
       nowIso(),
       row.id,
       managementId,
@@ -478,8 +517,9 @@ export async function createRecurringEntry(db: SQLiteDatabase, managementId: str
   const createdAt = nowIso();
 
   await db.runAsync(
-    `INSERT INTO recurring_entries (id, name, nominal, category_id, io, management_id, frequency, next_date, created_at, updated_at, sync_status)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
+    `INSERT INTO recurring_entries (id, name, nominal, category_id, io, management_id, frequency, next_date,
+       day_of_week, day_of_month, month_of_year, created_at, updated_at, sync_status)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
     createId("recurring-entry"),
     trimmedName,
     input.nominal,
@@ -488,6 +528,9 @@ export async function createRecurringEntry(db: SQLiteDatabase, managementId: str
     managementId,
     input.frequency,
     input.nextDate,
+    ...recurringDayColumns(resolveRecurringRule({
+      frequency: input.frequency, dayOfWeek: null, dayOfMonth: null, monthOfYear: null,
+    }, input.nextDate)),
     createdAt,
     createdAt,
   );
@@ -921,6 +964,7 @@ async function insertEntry(
   managementId: string,
   input: CreateEntryInput & { isInvestmentTransfer?: boolean },
   createdAt = nowIso(),
+  id = createId("entry"),
 ) {
   const user = await db.getFirstAsync<{ id: string }>("SELECT id FROM users WHERE deleted_at IS NULL ORDER BY created_at LIMIT 1");
   await db.runAsync(
@@ -928,7 +972,7 @@ async function insertEntry(
        id, name, nominal, original_nominal, original_currency, exchange_rate_to_idr, exchange_rate_at, category_id, date, io,
        management_id, created_by_id, is_investment_transfer, created_at, updated_at, sync_status
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
-    createId("entry"),
+    id,
     input.name.trim() || (input.io === "Income" ? "Income" : "Expense"),
     input.nominal,
     input.originalNominal ?? input.nominal,

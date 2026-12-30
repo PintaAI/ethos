@@ -6,7 +6,7 @@ import { migratePersonalLifeFlow } from "./lifeflowPersonalMigration";
 import { toDateKey } from "@/lib/date";
 import { initializeSyncStorage } from "@/lib/sync/syncStorage";
 
-const DATABASE_VERSION = 28;
+const DATABASE_VERSION = 29;
 
 async function hasColumn(db: SQLiteDatabase, table: string, column: string) {
   const columns = await db.getAllAsync<{ name: string }>(`PRAGMA table_info(${table})`);
@@ -764,6 +764,28 @@ export async function migrateCashflowDatabase(db: SQLiteDatabase) {
       `);
     });
     currentVersion = 28;
+  }
+
+  if (currentVersion < 29) {
+    await db.withExclusiveTransactionAsync(async (txn) => {
+      if ((await txn.getFirstAsync<{ user_version: number }>("PRAGMA user_version"))!.user_version >= 29) return;
+      // The day a rule repeats on, so day 31 survives a shorter month. NULL means
+      // "take it from next_date" for rules created before these columns existed.
+      for (const [column, definition] of [
+        ["day_of_week", "INTEGER"], ["day_of_month", "INTEGER"], ["month_of_year", "INTEGER"],
+        ["end_date", "TEXT"], ["active", "INTEGER NOT NULL DEFAULT 1"],
+      ]) {
+        if (!(await hasColumn(txn, "recurring_entries", column))) {
+          await txn.execAsync(`ALTER TABLE recurring_entries ADD COLUMN ${column} ${definition};`);
+        }
+      }
+      // Read every rule from the server again to fill the new columns.
+      if (await txn.getFirstAsync("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sync_metadata_versions'")) {
+        await txn.execAsync("DELETE FROM sync_metadata_versions WHERE area = 'recurring';");
+      }
+      await txn.execAsync("PRAGMA user_version = 29");
+    });
+    currentVersion = 29;
   }
 
   // An older OTA must not lower the marker of a newer, compatible database.

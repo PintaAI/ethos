@@ -10,6 +10,7 @@ import { AppTextInput } from "@/components/AppTextInput";
 import { NativeTimeWheel, TimeInput } from "@/components/lifeflow/TimeInput";
 import { TIME_BOX_COLORS } from "@/components/lifeflow/TimeMapDial";
 import { useAppTheme } from "@/components/provider/AppTheme";
+import { recurrenceSignature } from "@/data/lifeflow/itemRecurrence";
 import { useLifeFlow } from "@/data/lifeflow/LifeFlowProvider";
 import type {
   ItemKind,
@@ -31,6 +32,8 @@ const WEEKDAYS: { code: Weekday; key: string }[] = [
   { code: "FR", key: "friday" },
   { code: "SA", key: "saturday" },
 ];
+
+const MAX_INTERVAL = 99;
 
 export function ItemForm({ kind }: { kind: ItemKind }) {
   const { t, i18n } = useTranslation();
@@ -104,6 +107,7 @@ export function ItemForm({ kind }: { kind: ItemKind }) {
   const [frequency, setFrequency] = useState<RecurrenceFrequency>(
     initialRecurrence?.frequency ?? "daily",
   );
+  const [interval, setInterval] = useState(initialRecurrence?.interval ?? 1);
   const [weekdays, setWeekdays] = useState<Weekday[]>(
     initialRecurrence?.frequency === "weekly"
       ? initialRecurrence.weekdays
@@ -149,15 +153,14 @@ export function ItemForm({ kind }: { kind: ItemKind }) {
   const recurrence: Recurrence | null = repeating
     ? {
         frequency,
-        interval: 1,
+        interval,
         weekdays: frequency === "weekly" ? weekdays : [],
-        endsOn: kind === "habit" ? null : ends ? endsOn : null,
+        endsOn: ends ? endsOn : null,
       }
     : null;
   const recurrenceChanged = Boolean(
     item &&
-      JSON.stringify([item.startsOn, item.recurrence]) !==
-        JSON.stringify([startsOn, recurrence]),
+      recurrenceSignature(item) !== recurrenceSignature({ startsOn, recurrence }),
   );
 
   const save = async () => {
@@ -218,6 +221,8 @@ export function ItemForm({ kind }: { kind: ItemKind }) {
             startsOn,
             startTime: timed ? startTime : null,
             endTime: timed ? endTime : null,
+            notifyStart: timed ? notifyStart : true,
+            notifyEnd: timed ? notifyEnd : true,
             breakDurations: breaks,
             recurrence,
           });
@@ -512,7 +517,11 @@ export function ItemForm({ kind }: { kind: ItemKind }) {
                       key={value}
                       accessibilityRole="radio"
                       accessibilityState={{ checked: frequency === value }}
-                      onPress={() => setFrequency(value)}
+                      onPress={() => {
+                        if (value === frequency) return;
+                        setFrequency(value);
+                        setInterval(1);
+                      }}
                       className="rounded-full px-3 py-2"
                       style={{
                         backgroundColor:
@@ -540,6 +549,44 @@ export function ItemForm({ kind }: { kind: ItemKind }) {
                     </Pressable>
                   ),
                 )}
+              </View>
+              <View className="flex-row items-center justify-between">
+                <Text style={{ color: theme.colors.foreground }}>
+                  {interval === 1
+                    ? t(`lifeFlowItems.everyOne.${frequency}`)
+                    : t(`lifeFlowItems.everyMany.${frequency}`, { interval })}
+                </Text>
+                <View className="flex-row gap-2">
+                  {([-1, 1] as const).map((step) => {
+                    const disabled = step < 0 ? interval <= 1 : interval >= MAX_INTERVAL;
+                    return (
+                      <Pressable
+                        key={step}
+                        accessibilityRole="button"
+                        accessibilityLabel={t(
+                          step < 0
+                            ? "lifeFlowItems.decreaseInterval"
+                            : "lifeFlowItems.increaseInterval",
+                        )}
+                        accessibilityState={{ disabled }}
+                        disabled={disabled}
+                        onPress={() => setInterval((current) => current + step)}
+                        className="h-10 w-10 items-center justify-center rounded-full"
+                        style={{
+                          backgroundColor: alpha(theme.colors.foreground, 0.08),
+                          opacity: disabled ? 0.4 : 1,
+                        }}
+                      >
+                        <Text
+                          className="text-lg font-bold"
+                          style={{ color: theme.colors.foreground }}
+                        >
+                          {step < 0 ? "−" : "+"}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
               </View>
               {frequency === "weekly" ? (
                 <View className="gap-2">

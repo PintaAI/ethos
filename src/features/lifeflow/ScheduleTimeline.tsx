@@ -9,15 +9,19 @@ import { formatTime12h } from "@/lib/date";
 
 export function ScheduleTimeline({
   occurrences,
+  continued = [],
   onEdit,
   onDelete,
 }: {
   occurrences: ItemOccurrence[];
+  /** Blocks from the previous day that run past midnight into this one. */
+  continued?: ItemOccurrence[];
   onEdit: (item: ItemOccurrence) => void;
   onDelete: (item: ItemOccurrence) => void;
 }) {
   const { t } = useTranslation();
   const theme = useAppTheme();
+  const rows = [...continued, ...occurrences];
   return (
     <View className="gap-2">
       <Text
@@ -26,7 +30,7 @@ export function ScheduleTimeline({
       >
         {t("timeBoxing.schedule")}
       </Text>
-      {occurrences.length === 0 ? (
+      {rows.length === 0 ? (
         <Text
           className="py-10 text-center"
           style={{ color: theme.colors.muted }}
@@ -34,9 +38,9 @@ export function ScheduleTimeline({
           {t("timeBoxing.empty")}
         </Text>
       ) : (
-        occurrences.map((item) => (
+        rows.map((item) => (
           <View
-            key={item.id}
+            key={`${item.id}|${item.date}`}
             className="flex-row items-center gap-3 rounded-2xl p-3"
             style={{ backgroundColor: alpha(theme.colors.foreground, 0.045) }}
           >
@@ -75,11 +79,13 @@ export function ScheduleTimeline({
               </Text>
               <Text className="text-xs" style={{ color: theme.colors.muted }}>
                 {t(
-                  item.kind === "habit"
-                    ? "lifeFlowItems.habit"
-                    : item.overridden
-                      ? "lifeFlowItems.overridden"
-                      : "lifeFlowItems.event",
+                  continued.includes(item)
+                    ? "timeBoxing.continuesFromYesterday"
+                    : item.kind === "habit"
+                      ? "lifeFlowItems.habit"
+                      : item.overridden
+                        ? "lifeFlowItems.overridden"
+                        : "lifeFlowItems.event",
                 )}
               </Text>
             </Pressable>

@@ -1,4 +1,5 @@
 import type { SQLiteDatabase } from "expo-sqlite";
+import { nextServerDueDate } from "@/data/cashflow/recurringMaterialization";
 import {
   type BudgetPeriod,
   type CreateEntryBody,
@@ -595,6 +596,9 @@ export type RecurringEntryRow = {
   management_id: string;
   frequency: RecurringFrequency;
   next_date: string;
+  day_of_week: number | null;
+  day_of_month: number | null;
+  month_of_year: number | null;
   created_at: string;
   updated_at: string;
   sync_status: string;
@@ -610,6 +614,11 @@ export type RecurringEntryUpsertFields = {
   management_id: string;
   frequency: RecurringFrequency;
   next_date: string;
+  day_of_week: number | null;
+  day_of_month: number | null;
+  month_of_year: number | null;
+  end_date: string | null;
+  active: number;
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
@@ -623,6 +632,9 @@ export type RecurringEntryCreateBody = {
   io: Io;
   frequency: RecurringFrequency;
   startDate: string;
+  dayOfWeek?: number;
+  dayOfMonth?: number;
+  monthOfYear?: number;
   managementId: string;
   categoryId?: string;
 };
@@ -652,7 +664,12 @@ export function serverRecurringToLocal(
     io: server.io,
     management_id: localManagementId,
     frequency: server.frequency,
-    next_date: server.lastGenerated ?? server.startDate,
+    next_date: nextServerDueDate(server),
+    day_of_week: server.dayOfWeek,
+    day_of_month: server.dayOfMonth,
+    month_of_year: server.monthOfYear,
+    end_date: server.endDate,
+    active: server.active === false ? 0 : 1,
     created_at: server.createdAt ?? nowIso,
     updated_at: server.updatedAt ?? nowIso,
     deleted_at: null,
@@ -674,6 +691,9 @@ async function recurringBody(
     frequency: local.frequency,
     startDate: local.next_date || todayDateKey(),
     managementId,
+    ...(local.day_of_week !== null ? { dayOfWeek: local.day_of_week } : {}),
+    ...(local.day_of_month !== null ? { dayOfMonth: local.day_of_month } : {}),
+    ...(local.month_of_year !== null ? { monthOfYear: local.month_of_year } : {}),
   };
   if (local.category_id) {
     const catRemote = await getLocalCategoryRemoteIdByLocalId(db, local.category_id);

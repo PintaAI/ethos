@@ -5,7 +5,7 @@ import type { ThemeSet } from "@/components/provider/AppTheme";
 
 export type SyncStatus = "synced" | "pending" | "updated" | "deleted" | "conflict";
 export type BudgetPeriod = "daily" | "weekly" | "monthly";
-export type RecurringFrequency = "daily" | "weekly" | "monthly";
+export type RecurringFrequency = "daily" | "weekly" | "monthly" | "yearly";
 export type ManagementCategory = "CASH" | "INVESTMENT" | "CREDIT_CARD" | "DEBIT_CARD" | "LOAN" | "SAVINGS";
 
 export type CashflowManagement = {

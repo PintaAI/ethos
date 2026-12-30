@@ -13,7 +13,7 @@ import type { ItemOccurrence } from "@/data/lifeflow/types";
 import { ScheduleTimeline } from "@/features/lifeflow/ScheduleTimeline";
 import { alpha } from "@/lib/color";
 import { addDaysToDateKey, formatDateKey } from "@/lib/date";
-import { getTimeBoxFocusDuration, timeBoxBreaksFit } from "@/lib/timeBox";
+import { getTimeBoxFocusDuration, isOvernightTimeBox, timeBoxBreaksFit } from "@/lib/timeBox";
 import { useLifeFlowRefresh } from "@/lib/sync/useLifeFlowRefresh";
 
 export default function ScheduleScreen() {
@@ -34,6 +34,9 @@ export default function ScheduleScreen() {
     (item): item is ItemOccurrence & { startTime: string; endTime: string } =>
       item.startTime !== null && item.endTime !== null,
   );
+  const continued = flow
+    .getOccurrencesForDate(addDaysToDateKey(date, -1))
+    .filter((item) => item.startTime !== null && item.endTime !== null && isOvernightTimeBox(item.startTime, item.endTime));
   const cancelled = flow.exceptions.filter(
     (exception) => exception.cancelled && exception.originalDate === date,
   );
@@ -47,6 +50,19 @@ export default function ScheduleScreen() {
       ),
     0,
   );
+  const askDragScope = () =>
+    new Promise<"occurrence" | "series" | null>((resolve) => {
+      Alert.alert(
+        t("lifeFlowItems.editRecurringTitle"),
+        t("lifeFlowItems.editRecurringMessage"),
+        [
+          { text: t("common.cancel"), style: "cancel", onPress: () => resolve(null) },
+          { text: t("timeBoxing.thisOccurrence"), onPress: () => resolve("occurrence") },
+          { text: t("timeBoxing.entireSeries"), onPress: () => resolve("series") },
+        ],
+        { cancelable: true, onDismiss: () => resolve(null) },
+      );
+    });
   const updateRange = async (
     item: ItemOccurrence & { startTime: string; endTime: string },
     startTime: string,
@@ -59,8 +75,30 @@ export default function ScheduleScreen() {
       );
       return false;
     }
+    const recurringEvent = item.kind === "event"
+      && Boolean(flow.items.find((value) => value.id === item.itemId)?.recurrence);
+    // An occurrence that was already changed keeps its own time, so changing the
+    // series would not move the block the user is dragging.
+    const scope = !recurringEvent ? "series" : item.overridden ? "occurrence" : await askDragScope();
+    if (!scope) return false;
     try {
-      await flow.updateItem(item.itemId, { startTime, endTime });
+      if (scope === "occurrence") {
+        await flow.overrideEventOccurrence({
+          itemId: item.itemId,
+          originalDate: item.originalDate,
+          replacementDate: item.date,
+          replacement: {
+            kind: "event",
+            name: item.name,
+            color: item.color,
+            startTime,
+            endTime,
+            notifyStart: item.notifyStart,
+            notifyEnd: item.notifyEnd,
+            breakDurations: item.breakDurations,
+          },
+        });
+      } else await flow.updateItem(item.itemId, { startTime, endTime });
       return true;
     } catch (error) {
       Alert.alert(
@@ -228,6 +266,7 @@ export default function ScheduleScreen() {
         />
         <ScheduleTimeline
           occurrences={occurrences}
+          continued={continued}
           onEdit={edit}
           onDelete={remove}
         />

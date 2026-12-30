@@ -74,6 +74,20 @@ export function assertValidItem(input: CreateItemInput | ItemOccurrenceSnapshot,
   }
 }
 
+/** Identity of a repeat pattern; weekday order carries no meaning. */
+export function recurrenceSignature(item: Pick<Item, "startsOn" | "recurrence">) {
+  const recurrence = item.recurrence;
+  return JSON.stringify([
+    item.startsOn,
+    recurrence && [recurrence.frequency, recurrence.interval, [...recurrence.weekdays].sort(), recurrence.endsOn],
+  ]);
+}
+
+/** Day 29-31 falls back to the last day of shorter months. */
+function dayInMonth(year: number, month: number, day: number) {
+  return Math.min(day, new Date(Date.UTC(year, month, 0)).getUTCDate());
+}
+
 export function recurrenceAppliesOnDate(item: Pick<Item, "startsOn" | "recurrence">, date: string) {
   const target = parseDate(date);
   const anchor = parseDate(item.startsOn);
@@ -90,9 +104,9 @@ export function recurrenceAppliesOnDate(item: Pick<Item, "startsOn" | "recurrenc
   }
   if (recurrence.frequency === "monthly") {
     const elapsedMonths = (target.year - anchor.year) * 12 + target.month - anchor.month;
-    return target.day === anchor.day && elapsedMonths % recurrence.interval === 0;
+    return target.day === dayInMonth(target.year, target.month, anchor.day) && elapsedMonths % recurrence.interval === 0;
   }
-  return target.month === anchor.month && target.day === anchor.day && (target.year - anchor.year) % recurrence.interval === 0;
+  return target.month === anchor.month && target.day === dayInMonth(target.year, target.month, anchor.day) && (target.year - anchor.year) % recurrence.interval === 0;
 }
 
 function baseOccurrence(item: Item, originalDate: string): ItemOccurrence {

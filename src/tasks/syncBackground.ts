@@ -7,6 +7,7 @@ import { migrateCashflowDatabase } from "@/data/cashflow/schema";
 import { getPreference } from "@/lib/preferences";
 import { authClient } from "@/lib/auth-client";
 import { getDbLockGeneration, withDbLock } from "@/lib/sync/dbLock";
+import { reconcileLifeFlowNotificationsAsync } from "@/lib/lifeflowNotifications";
 import { syncNow } from "@/lib/sync/syncEngine";
 
 const DATABASE_NAME = "ethos-cashflow.db";
@@ -39,6 +40,12 @@ async function runSyncBackgroundAsync() {
       const session = await authClient.getSession();
       if (!session.data?.user.id) return BackgroundTask.BackgroundTaskResult.Success;
       const summary = await syncNow(db, { signal: abortController.signal, generation: lockGeneration, accountId: session.data.user.id });
+      // Blocks pulled in the background must notify without opening the app.
+      const syncedDb = db;
+      await withDbLock(
+        () => reconcileLifeFlowNotificationsAsync(syncedDb, { requestPermission: false, shouldCancel: () => expired }),
+        lockGeneration,
+      ).catch((error) => console.warn("[sync-background] notifications failed", error));
       return !expired && summary.errors === 0
         ? BackgroundTask.BackgroundTaskResult.Success
         : BackgroundTask.BackgroundTaskResult.Failed;
