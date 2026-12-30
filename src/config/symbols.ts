@@ -46,6 +46,7 @@ const androidSymbols = {
   "chart.pie.fill": "pie_chart",
   "bolt.fill": "bolt",
   "repeat.circle.fill": "repeat",
+  repeat: "repeat",
   plus: "add",
   "arrow.left": "arrow_back",
   "arrow.right": "arrow_forward",

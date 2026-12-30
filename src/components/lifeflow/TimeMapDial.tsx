@@ -1,29 +1,38 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import * as Haptics from "expo-haptics";
 import { useWindowDimensions, View, type AccessibilityActionEvent } from "react-native";
 import Svg, { Circle, G, Line, Path, Text as SvgText, TextPath } from "react-native-svg";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 
 import { AppText as Text } from "@/components/AppText";
+import { boxesNearMinutes, dragDialRange, sameDialRange, SNAP_MINUTES, type DialDragMode, type DialRange } from "@/components/lifeflow/dialDrag";
 import { useAppTheme } from "@/components/provider/AppTheme";
 import type { ItemOccurrence } from "@/data/lifeflow/types";
 import { alpha } from "@/lib/color";
-import { toDateKey } from "@/lib/date";
 import { getTimeBoxDuration, getTimeBoxFocusDuration, getTimeBoxFocusRanges, timeToMinutes } from "@/lib/timeBox";
 
 type TimeMapDialProps = {
   boxes: TimedItemOccurrence[];
-  date: string;
+  /** Minutes since midnight, or null when the dial does not show today. */
+  nowMinutes: number | null;
+  selectedId: string | null;
   durationLabel: string;
   mapLabel: string;
   onUpdateBox?: (box: TimedItemOccurrence, startTime: string, endTime: string) => Promise<boolean>;
-  onEditBox?: (box: TimedItemOccurrence) => void;
-  onAddBox?: (startTime: string, endTime: string) => void;
+  onSelect: (id: string | null) => void;
   onInteractionChange?: (active: boolean) => void;
 };
 export type TimedItemOccurrence = ItemOccurrence & { startTime: string; endTime: string };
 
 const MINUTES_IN_DAY = 24 * 60;
-const SNAP_MINUTES = 15;
+const LONG_PRESS_MS = 300;
+const TAP_SLOP = 10;
+// A finger resting on a held block trembles; that must not move it.
+const DRAG_SLOP = 6;
+// Forgiveness for hitting a short block, about 12 points along the ring.
+const TAP_TOLERANCE_MINUTES = 20;
+const HANDLE_TOUCH_RADIUS = 28;
 const END_HANDLE_OFFSET_MINUTES = 10;
 const REVERSED_LABEL_RADIUS_OFFSET = 5;
 const BLOCK_LABEL_RADIUS_OFFSET = -6;
@@ -41,22 +50,9 @@ function pointForMinutes(minutes: number, radius: number, center: number) {
   return { x: center + Math.cos(angle) * radius, y: center + Math.sin(angle) * radius };
 }
 
-function formatMinutes(value: number) {
-  const normalized = (value + MINUTES_IN_DAY) % MINUTES_IN_DAY;
-  return `${String(Math.floor(normalized / 60)).padStart(2, "0")}:${String(normalized % 60).padStart(2, "0")}`;
-}
-
 function minutesForPoint(x: number, y: number, center: number) {
   const angle = (Math.atan2(y - center, x - center) + Math.PI / 2 + Math.PI * 2) % (Math.PI * 2);
-  const rawMinutes = (angle / (Math.PI * 2)) * MINUTES_IN_DAY;
-  return Math.round(rawMinutes / SNAP_MINUTES) * SNAP_MINUTES % MINUTES_IN_DAY;
-}
-
-function rangeContainsMinutes(startTime: string, endTime: string, minutes: number) {
-  const start = timeToMinutes(startTime);
-  const duration = getTimeBoxDuration(startTime, endTime);
-  const offset = (minutes - start + MINUTES_IN_DAY) % MINUTES_IN_DAY;
-  return duration > 0 && offset <= duration;
+  return (angle / (Math.PI * 2)) * MINUTES_IN_DAY;
 }
 
 function labelArcPath(start: number, duration: number, radius: number, center: number, reversedRadiusOffset = 0) {
@@ -103,6 +99,13 @@ function blockArcPath(start: number, duration: number, radius: number, width: nu
     `Q ${startOuterCorner.x} ${startOuterCorner.y} ${outerStart.x} ${outerStart.y}`,
     "Z",
   ].join(" ");
+}
+
+export function formatDuration(t: TFunction, value: number) {
+  const hours = Math.floor(value / 60);
+  const minutes = value % 60;
+  if (hours === 0) return t("timeBoxing.compactMinutes", { minutes });
+  return minutes === 0 ? t("timeBoxing.compactHours", { hours }) : t("timeBoxing.compactHoursMinutes", { hours, minutes });
 }
 
 function textColorForLabel(backgroundColor: string) {
@@ -154,7 +157,7 @@ function getAvailableRanges(ranges: { startTime: string; endTime: string }[]) {
   return available;
 }
 
-export function TimeMapDial({ boxes, date, durationLabel, mapLabel, onUpdateBox, onEditBox, onAddBox, onInteractionChange }: TimeMapDialProps) {
+export function TimeMapDial({ boxes, nowMinutes, selectedId, durationLabel, mapLabel, onUpdateBox, onSelect, onInteractionChange }: TimeMapDialProps) {
   const { t } = useTranslation();
   const appTheme = useAppTheme();
   const { width } = useWindowDimensions();
@@ -166,27 +169,22 @@ export function TimeMapDial({ boxes, date, durationLabel, mapLabel, onUpdateBox,
   const tickColor = alpha(appTheme.colors.foreground, appTheme.isDark ? 0.34 : 0.25);
   const labelColor = alpha(appTheme.colors.foreground, 0.58);
   const centerContentRadius = Math.min(64, radius - 45);
-  const isToday = date === toDateKey(new Date());
-  const now = new Date();
-  const nowMinutes = now.getHours() * 60 + now.getMinutes();
-  const nowLineStart = pointForMinutes(nowMinutes, centerContentRadius, center);
-  const nowPoint = pointForMinutes(nowMinutes, radius + 5, center);
-  const nowBaseStart = pointForMinutes(nowMinutes - 10, radius + 15, center);
-  const nowBaseEnd = pointForMinutes(nowMinutes + 10, radius + 15, center);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [draftRange, setDraftRange] = useState<{ startTime: string; endTime: string } | null>(null);
-  const activeDrag = useRef<"start" | "end" | "range" | null>(null);
-  const pendingRange = useRef<{ startTime: string; endTime: string } | null>(null);
-  const dragOriginRange = useRef<{ startTime: string; endTime: string } | null>(null);
-  const dragOriginTouch = useRef<number | null>(null);
-  const didMove = useRef(false);
-  const editOnRelease = useRef<TimedItemOccurrence | null>(null);
-  const touchWasHandled = useRef(false);
-  const touchStartPoint = useRef<{ x: number; y: number } | null>(null);
+  const nowPosition = nowMinutes ?? 0;
+  const nowLineStart = pointForMinutes(nowPosition, centerContentRadius, center);
+  const nowPoint = pointForMinutes(nowPosition, radius + 5, center);
+  const nowBaseStart = pointForMinutes(nowPosition - 10, radius + 15, center);
+  const nowBaseEnd = pointForMinutes(nowPosition + 10, radius + 15, center);
+  const [movingId, setMovingId] = useState<string | null>(null);
+  const [draftRange, setDraftRange] = useState<DialRange | null>(null);
+  const drag = useRef<{ box: TimedItemOccurrence; mode: DialDragMode; origin: DialRange; range: DialRange; held: boolean; started: boolean } | null>(null);
+  const touch = useRef<{ x: number; y: number; minutes: number; moved: boolean } | null>(null);
+  const longPress = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (longPress.current) clearTimeout(longPress.current); }, []);
   const selectedBox = boxes.find((box) => box.id === selectedId) ?? null;
   const selectedRange = selectedBox
     ? draftRange ?? { startTime: selectedBox.startTime, endTime: selectedBox.endTime }
     : null;
+  const moving = selectedBox !== null && movingId === selectedBox.id;
   const selectedColor = selectedBox ? selectedBox.color ?? getTimeBoxColor(selectedBox.id) : null;
   const selectedStartPoint = selectedRange
     ? pointForMinutes(timeToMinutes(selectedRange.startTime), radius, center)
@@ -202,181 +200,124 @@ export function TimeMapDial({ boxes, date, durationLabel, mapLabel, onUpdateBox,
   )));
 
   const handleNearPoint = (x: number, y: number) => {
-    if (!selectedStartPoint || !selectedEndPoint) return null;
+    if (!moving || !selectedStartPoint || !selectedEndPoint) return null;
     const startDistance = Math.hypot(x - selectedStartPoint.x, y - selectedStartPoint.y);
     const endDistance = Math.hypot(x - selectedEndPoint.x, y - selectedEndPoint.y);
-    if (Math.min(startDistance, endDistance) > 34) return null;
+    if (Math.min(startDistance, endDistance) > HANDLE_TOUCH_RADIUS) return null;
     return startDistance <= endDistance ? "start" as const : "end" as const;
   };
 
-  const boxAtPoint = (x: number, y: number) => {
-    if (Math.abs(Math.hypot(x - center, y - center) - radius) > 28) return null;
-    const minutes = minutesForPoint(x, y, center);
-    return [...boxes].reverse().find((box) => rangeContainsMinutes(box.startTime, box.endTime, minutes)) ?? null;
+  const boxesAtPoint = (x: number, y: number) =>
+    Math.abs(Math.hypot(x - center, y - center) - radius) > 28
+      ? []
+      : boxesNearMinutes(boxes, minutesForPoint(x, y, center), TAP_TOLERANCE_MINUTES);
+
+  const cancelLongPress = () => {
+    if (longPress.current) clearTimeout(longPress.current);
+    longPress.current = null;
   };
 
-  const availableRangeAtPoint = (x: number, y: number) => {
-    if (Math.abs(Math.hypot(x - center, y - center) - radius) > 38) return null;
-    const minutes = minutesForPoint(x, y, center);
-    return availableRanges.find((range) => {
-      if (range.duration === MINUTES_IN_DAY) return true;
-      return (minutes - range.start + MINUTES_IN_DAY) % MINUTES_IN_DAY < range.duration;
-    }) ?? null;
+  const beginDrag = (box: TimedItemOccurrence, mode: DialDragMode, held = false) => {
+    const origin = box.id === selectedId && selectedRange
+      ? selectedRange
+      : { startTime: box.startTime, endTime: box.endTime };
+    drag.current = { box, mode, origin, range: origin, held, started: false };
+    // The page must not scroll under a moving block.
+    onInteractionChange?.(true);
   };
 
-  const updateDraftHandle = (handle: "start" | "end", nextMinutes: number) => {
-    if (!selectedRange) return null;
-    const otherMinutes = timeToMinutes(handle === "start" ? selectedRange.endTime : selectedRange.startTime);
-    const adjusted = nextMinutes === otherMinutes
-      ? (nextMinutes + (handle === "start" ? -SNAP_MINUTES : SNAP_MINUTES) + MINUTES_IN_DAY) % MINUTES_IN_DAY
-      : nextMinutes;
-    const nextRange = {
-      startTime: handle === "start" ? formatMinutes(adjusted) : selectedRange.startTime,
-      endTime: handle === "end" ? formatMinutes(adjusted) : selectedRange.endTime,
-    };
-    pendingRange.current = nextRange;
-    setDraftRange(nextRange);
-    return nextRange;
-  };
-
-  const updateDraftRange = (touchMinutes: number) => {
-    if (!dragOriginRange.current || dragOriginTouch.current === null) return;
-    let delta = touchMinutes - dragOriginTouch.current;
-    if (delta > MINUTES_IN_DAY / 2) delta -= MINUTES_IN_DAY;
-    if (delta < -MINUTES_IN_DAY / 2) delta += MINUTES_IN_DAY;
-    const nextRange = {
-      startTime: formatMinutes(timeToMinutes(dragOriginRange.current.startTime) + delta),
-      endTime: formatMinutes(timeToMinutes(dragOriginRange.current.endTime) + delta),
-    };
-    pendingRange.current = nextRange;
-    setDraftRange(nextRange);
-  };
-
-  const commitRange = async (range: { startTime: string; endTime: string }) => {
-    if (!selectedBox || !onUpdateBox) return;
-    const updated = await onUpdateBox(selectedBox, range.startTime, range.endTime);
-    if (!updated) setDraftRange({ startTime: selectedBox.startTime, endTime: selectedBox.endTime });
+  const commitRange = async (box: TimedItemOccurrence, range: DialRange) => {
+    if (!onUpdateBox || sameDialRange(range, box)) {
+      setDraftRange(null);
+      return;
+    }
+    await onUpdateBox(box, range.startTime, range.endTime);
+    // The stored times now decide, also when the change was refused.
+    setDraftRange((current) => (current === range ? null : current));
   };
 
   const adjustHandle = (handle: "start" | "end", event: AccessibilityActionEvent) => {
-    if (!selectedRange) return;
+    if (!selectedBox || !selectedRange) return;
     const direction = event.nativeEvent.actionName === "increment" ? 1 : -1;
-    const current = timeToMinutes(handle === "start" ? selectedRange.startTime : selectedRange.endTime);
-    const nextRange = updateDraftHandle(handle, (current + direction * SNAP_MINUTES + MINUTES_IN_DAY) % MINUTES_IN_DAY);
-    if (nextRange) void commitRange(nextRange);
+    const range = dragDialRange(handle, selectedRange, 0, direction * SNAP_MINUTES);
+    setDraftRange(range);
+    void commitRange(selectedBox, range);
   };
 
-  const responderProps = onUpdateBox ? {
-    onStartShouldSetResponder: (event: { nativeEvent: { locationX: number; locationY: number } }) => (
-      handleNearPoint(event.nativeEvent.locationX, event.nativeEvent.locationY) !== null
-      || boxAtPoint(event.nativeEvent.locationX, event.nativeEvent.locationY) !== null
-    ),
-    onMoveShouldSetResponder: (event: { nativeEvent: { locationX: number; locationY: number } }) => (
-      handleNearPoint(event.nativeEvent.locationX, event.nativeEvent.locationY) !== null
-      || boxAtPoint(event.nativeEvent.locationX, event.nativeEvent.locationY) !== null
-    ),
-    onResponderGrant: (event: { nativeEvent: { locationX: number; locationY: number } }) => {
-      touchWasHandled.current = true;
-      onInteractionChange?.(true);
-      didMove.current = false;
-      editOnRelease.current = null;
-      const handle = handleNearPoint(event.nativeEvent.locationX, event.nativeEvent.locationY);
-      if (handle) {
-        activeDrag.current = handle;
-        pendingRange.current = selectedRange;
+  const finishTouch = () => {
+    cancelLongPress();
+    const finished = { drag: drag.current, touch: touch.current };
+    drag.current = null;
+    touch.current = null;
+    if (finished.drag) onInteractionChange?.(false);
+    return finished;
+  };
+
+  type DialTouch = { nativeEvent: { locationX: number; locationY: number } };
+  // Tap shows a block; only holding it makes it movable.
+  const responderProps = {
+    onStartShouldSetResponder: () => true,
+    onResponderGrant: ({ nativeEvent: { locationX: x, locationY: y } }: DialTouch) => {
+      touch.current = { x, y, minutes: minutesForPoint(x, y, center), moved: false };
+      if (!onUpdateBox) return;
+      const handle = handleNearPoint(x, y);
+      if (handle && selectedBox) {
+        beginDrag(selectedBox, handle);
         return;
       }
-      const box = boxAtPoint(event.nativeEvent.locationX, event.nativeEvent.locationY);
-      if (box) {
-        if (box.id === selectedId) editOnRelease.current = box;
-        const range = box.id === selectedId && selectedRange
-          ? selectedRange
-          : { startTime: box.startTime, endTime: box.endTime };
-        setSelectedId(box.id);
-        setDraftRange(range);
-        activeDrag.current = "range";
-        pendingRange.current = range;
-        dragOriginRange.current = range;
-        dragOriginTouch.current = minutesForPoint(event.nativeEvent.locationX, event.nativeEvent.locationY, center);
+      const hits = boxesAtPoint(x, y);
+      const box = hits.find((value) => value.id === selectedId) ?? hits[0];
+      if (!box) return;
+      if (moving && box.id === selectedId) {
+        beginDrag(box, "range");
+        return;
       }
+      longPress.current = setTimeout(() => {
+        longPress.current = null;
+        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+        setDraftRange(null);
+        setMovingId(box.id);
+        onSelect(box.id);
+        beginDrag(box, "range", true);
+      }, LONG_PRESS_MS);
     },
-    onResponderMove: (event: { nativeEvent: { locationX: number; locationY: number } }) => {
-      if (!activeDrag.current) return;
-      didMove.current = true;
-      const touchMinutes = minutesForPoint(event.nativeEvent.locationX, event.nativeEvent.locationY, center);
-      if (activeDrag.current === "range") {
-        updateDraftRange(touchMinutes);
-      } else {
-        const handleMinutes = activeDrag.current === "end"
-          ? Math.round((touchMinutes + END_HANDLE_OFFSET_MINUTES) / SNAP_MINUTES) * SNAP_MINUTES % MINUTES_IN_DAY
-          : touchMinutes;
-        updateDraftHandle(activeDrag.current, handleMinutes);
+    onResponderMove: ({ nativeEvent: { locationX: x, locationY: y } }: DialTouch) => {
+      const started = touch.current;
+      if (!started) return;
+      const distance = Math.hypot(x - started.x, y - started.y);
+      if (distance > TAP_SLOP) {
+        started.moved = true;
+        cancelLongPress();
       }
+      const active = drag.current;
+      if (!active || (!active.started && distance < DRAG_SLOP)) return;
+      active.started = true;
+      const range = dragDialRange(active.mode, active.origin, started.minutes, minutesForPoint(x, y, center));
+      if (sameDialRange(range, active.range)) return;
+      active.range = range;
+      setDraftRange(range);
+      void Haptics.selectionAsync().catch(() => {});
     },
-    onResponderRelease: () => {
-      const range = pendingRange.current;
-      const shouldCommit = didMove.current;
-      activeDrag.current = null;
-      pendingRange.current = null;
-      dragOriginRange.current = null;
-      dragOriginTouch.current = null;
-      didMove.current = false;
-      onInteractionChange?.(false);
-      if (range && shouldCommit) {
-        editOnRelease.current = null;
-        void commitRange(range);
-      } else if (editOnRelease.current) {
-        onEditBox?.(editOnRelease.current);
-        editOnRelease.current = null;
+    onResponderRelease: ({ nativeEvent: { locationX: x, locationY: y } }: DialTouch) => {
+      const { drag: finished, touch: started } = finishTouch();
+      if (finished && !sameDialRange(finished.range, finished.origin)) {
+        void commitRange(finished.box, finished.range);
+        return;
       }
+      // Letting go after holding keeps the handles; only a plain tap changes the selection.
+      if (!started || started.moved || finished?.held || (finished && finished.mode !== "range")) return;
+      const hits = boxesAtPoint(x, y);
+      // Tapping again walks through overlapping blocks, then clears the selection.
+      const next = hits[hits.findIndex((box) => box.id === selectedId) + 1] ?? null;
+      setMovingId(null);
+      setDraftRange(null);
+      onSelect(next?.id ?? null);
     },
     onResponderTerminate: () => {
-      activeDrag.current = null;
-      pendingRange.current = null;
-      dragOriginRange.current = null;
-      dragOriginTouch.current = null;
-      didMove.current = false;
-      editOnRelease.current = null;
-      onInteractionChange?.(false);
-      if (selectedBox) setDraftRange({ startTime: selectedBox.startTime, endTime: selectedBox.endTime });
+      if (finishTouch().drag) setDraftRange(null);
     },
-    onResponderTerminationRequest: () => false,
-  } : {};
-
-  const touchProps = {
-    onTouchStart: (event: { nativeEvent: { locationX: number; locationY: number } }) => {
-      touchWasHandled.current = false;
-      touchStartPoint.current = {
-        x: event.nativeEvent.locationX,
-        y: event.nativeEvent.locationY,
-      };
-    },
-    onTouchEnd: (event: { nativeEvent: { locationX: number; locationY: number } }) => {
-      if (touchWasHandled.current) {
-        touchWasHandled.current = false;
-        touchStartPoint.current = null;
-        return;
-      }
-      const start = touchStartPoint.current;
-      touchStartPoint.current = null;
-      if (!start) return;
-      const x = event.nativeEvent.locationX;
-      const y = event.nativeEvent.locationY;
-      if (Math.hypot(x - start.x, y - start.y) > 8) return;
-      if (handleNearPoint(x, y) || boxAtPoint(x, y)) return;
-      const availableRange = availableRangeAtPoint(x, y);
-      if (availableRange && onAddBox) {
-        const startMinutes = availableRange.duration === MINUTES_IN_DAY
-          ? minutesForPoint(x, y, center)
-          : availableRange.start;
-        const duration = availableRange.duration === MINUTES_IN_DAY ? 60 : availableRange.duration;
-        onAddBox(formatMinutes(startMinutes), formatMinutes(startMinutes + duration));
-        return;
-      }
-      setSelectedId(null);
-      setDraftRange(null);
-      onInteractionChange?.(false);
-    },
+    // Until a block is held, the page may take the touch over to scroll.
+    onResponderTerminationRequest: () => drag.current === null,
   };
 
   return (
@@ -384,7 +325,6 @@ export function TimeMapDial({ boxes, date, durationLabel, mapLabel, onUpdateBox,
       <View
         accessibilityLabel={t("timeBoxing.rangeDial")}
         style={{ width: size, height: size }}
-        {...touchProps}
         {...responderProps}
       >
         <Svg width={size} height={size} pointerEvents="none">
@@ -516,7 +456,7 @@ export function TimeMapDial({ boxes, date, durationLabel, mapLabel, onUpdateBox,
             );
           })}
 
-          {selectedStartPoint && selectedEndPoint && selectedColor ? (
+          {moving && selectedStartPoint && selectedEndPoint && selectedColor ? (
             <>
               <Circle cx={selectedStartPoint.x} cy={selectedStartPoint.y} r={12} fill={selectedColor} stroke={appTheme.colors.background} strokeWidth={4} />
               <Circle cx={selectedEndPoint.x} cy={selectedEndPoint.y} r={12} fill={selectedColor} stroke={appTheme.colors.background} strokeWidth={4} />
@@ -540,7 +480,7 @@ export function TimeMapDial({ boxes, date, durationLabel, mapLabel, onUpdateBox,
             );
           })}
 
-          {isToday ? (
+          {nowMinutes !== null ? (
             <>
               <Line
                 x1={nowLineStart.x}
@@ -572,17 +512,27 @@ export function TimeMapDial({ boxes, date, durationLabel, mapLabel, onUpdateBox,
           />
         </Svg>
 
-          <View pointerEvents="none" className="absolute inset-0 items-center justify-center">
-          <Text className="mt-0 text-2xl font-black" style={{ color: selectedColor ?? appTheme.colors.foreground }}>
-            {selectedRange
-              ? selectedDuration % 60 === 0
-                ? t("timeBoxing.compactHours", { hours: Math.floor(selectedDuration / 60) })
-                : t("timeBoxing.duration", { hours: Math.floor(selectedDuration / 60), minutes: selectedDuration % 60 })
-              : durationLabel}
-          </Text>
-          <Text numberOfLines={1} className="max-w-36 text-xs font-semibold uppercase tracking-[1.5px]" style={{ color: appTheme.colors.muted }}>
-            {selectedBox ? selectedBox.name : mapLabel}
-          </Text>
+        <View pointerEvents="none" className="absolute inset-0 items-center justify-center">
+          {selectedBox && selectedRange ? (
+            <>
+              <Text numberOfLines={2} className="text-center text-base font-black" style={{ color: appTheme.colors.foreground, maxWidth: centerContentRadius * 1.7 }}>
+                {selectedBox.name}
+              </Text>
+              <Text className="text-xs font-bold" style={{ color: appTheme.colors.foreground }}>
+                {selectedRange.startTime}–{selectedRange.endTime}
+              </Text>
+              <Text className="text-xs" style={{ color: appTheme.colors.muted }}>
+                {formatDuration(t, selectedDuration)}
+              </Text>
+            </>
+          ) : (
+            <>
+              <Text className="text-2xl font-black" style={{ color: appTheme.colors.foreground }}>{durationLabel}</Text>
+              <Text numberOfLines={1} className="max-w-36 text-xs font-semibold uppercase tracking-[1.5px]" style={{ color: appTheme.colors.muted }}>
+                {mapLabel}
+              </Text>
+            </>
+          )}
         </View>
 
         {selectedStartPoint && selectedRange ? (
@@ -610,11 +560,6 @@ export function TimeMapDial({ boxes, date, durationLabel, mapLabel, onUpdateBox,
           />
         ) : null}
       </View>
-      {selectedRange ? (
-        <Text className="mt-2 text-base font-bold" style={{ color: appTheme.colors.foreground }}>
-          {selectedRange.startTime} - {selectedRange.endTime}
-        </Text>
-      ) : null}
     </View>
   );
 }
