@@ -1,6 +1,7 @@
 // Isolate transport mocks between suites. Domain tests use real SQLite.
 const { spawnSync } = require("node:child_process");
 const files = [
+  "src/lib/auth-client.test.ts",
   "src/lib/sync/dbLock.test.ts",
   "src/lib/sync/lifeflowSync.test.ts",
   "src/lib/sync/lifeflowSnapshot.test.ts",

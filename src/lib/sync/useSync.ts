@@ -51,7 +51,10 @@ export function useSync(): SyncHook {
 
   useEffect(() => {
     if (cloudSyncEnabled === null) return;
-    reconcileSyncBackgroundTaskAsync(isAuthenticated && !isPending && cloudSyncEnabled)
+    const shouldRegister = isAuthenticated && !isPending && cloudSyncEnabled;
+    // The session is unreadable while the phone is locked; that is not a sign-out.
+    if (!shouldRegister && AppState.currentState === "background") return;
+    reconcileSyncBackgroundTaskAsync(shouldRegister)
       .catch((error) => console.error("[sync] failed to reconcile background sync", error));
   }, [cloudSyncEnabled, isAuthenticated, isPending]);
 
