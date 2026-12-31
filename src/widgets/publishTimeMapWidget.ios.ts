@@ -1,15 +1,12 @@
-import { getTimeBoxColor } from "@/components/lifeflow/TimeMapDial";
+import { getTimeBoxColor, type TimedItemOccurrence } from "@/components/lifeflow/TimeMapDial";
 import { timeToMinutes } from "@/lib/timeBox";
-import EthosTimeMapWidget, {
-  type TimeMapWidgetAvailableRange,
-  type TimeMapWidgetProps,
-} from "./EthosTimeMapWidget";
+import EthosTimeMapWidget, { type TimeMapWidgetAvailableRange, type TimeMapWidgetDay } from "./EthosTimeMapWidget";
 import type { PublishTimeMapWidgetInput } from "./publishTimeMapWidget";
 
 const MINUTES_IN_DAY = 24 * 60;
 
-function getAvailableRanges(input: PublishTimeMapWidgetInput): TimeMapWidgetAvailableRange[] {
-  const occupied = input.boxes.flatMap((box) => {
+function getAvailableRanges(input: Pick<PublishTimeMapWidgetInput, "formatAvailable">, boxes: TimedItemOccurrence[]): TimeMapWidgetAvailableRange[] {
+  const occupied = boxes.flatMap((box) => {
     const start = timeToMinutes(box.startTime);
     const end = timeToMinutes(box.endTime);
     if (start === end) return [];
@@ -52,16 +49,11 @@ function getAvailableRanges(input: PublishTimeMapWidgetInput): TimeMapWidgetAvai
   });
 }
 
-export async function publishTimeMapWidget(input: PublishTimeMapWidgetInput) {
-  const props: TimeMapWidgetProps = {
-    date: input.date,
-    durationLabel: input.durationLabel,
-    mapLabel: input.mapLabel,
-    backgroundColor: input.backgroundColor,
-    foregroundColor: input.foregroundColor,
-    mutedColor: input.mutedColor,
-    isDark: input.isDark,
-    boxes: input.boxes.map((box) => ({
+export function publishTimeMapWidget({ days, states, mapLabel, backgroundColor, foregroundColor, mutedColor, isDark, formatAvailable }: PublishTimeMapWidgetInput) {
+  const [today, ...coming] = days.map(({ date, durationLabel, boxes }): TimeMapWidgetDay => ({
+    date,
+    durationLabel,
+    boxes: boxes.map((box) => ({
       id: box.id,
       title: box.name,
       startTime: box.startTime,
@@ -70,8 +62,8 @@ export async function publishTimeMapWidget(input: PublishTimeMapWidgetInput) {
       color: box.color ?? getTimeBoxColor(box.id),
       completed: box.completed,
     })),
-    availableRanges: getAvailableRanges(input),
-  };
-
-  EthosTimeMapWidget.updateSnapshot(props);
+    availableRanges: getAvailableRanges({ formatAvailable }, boxes),
+  }));
+  // Builds before 1.1.8 only read today, from the top level.
+  EthosTimeMapWidget.updateSnapshot({ ...today, days: [today, ...coming], states, mapLabel, backgroundColor, foregroundColor, mutedColor, isDark });
 }

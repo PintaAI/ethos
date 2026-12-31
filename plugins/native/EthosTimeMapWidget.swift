@@ -22,6 +22,23 @@ private struct TimeMapAvailableRange: Decodable {
   let compactLabel: String
 }
 
+private struct TimeMapDay: Decodable {
+  let date: String
+  let durationLabel: String
+  let boxes: [TimeMapBlock]
+  let availableRanges: [TimeMapAvailableRange]
+}
+
+private struct TimeMapState: Decodable {
+  let timestamp: Double
+  let status: String
+  let title: String
+  let detail: String?
+  let color: String?
+
+  var date: Date { Date(timeIntervalSince1970: timestamp / 1000) }
+}
+
 private struct TimeMapPayload: Decodable {
   let date: String
   let durationLabel: String
@@ -32,6 +49,9 @@ private struct TimeMapPayload: Decodable {
   let isDark: Bool
   let boxes: [TimeMapBlock]
   let availableRanges: [TimeMapAvailableRange]
+  // Sent by newer versions of the app: the coming days and what runs when.
+  var days: [TimeMapDay]?
+  var states: [TimeMapState]?
 
   static let placeholder = TimeMapPayload(
     date: "",
@@ -53,6 +73,30 @@ private struct TimeMapPayload: Decodable {
 private struct TimeMapEntry: TimelineEntry {
   let date: Date
   let payload: TimeMapPayload
+
+  private var dateKey: String {
+    let formatter = DateFormatter()
+    formatter.calendar = Calendar(identifier: .gregorian)
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.dateFormat = "yyyy-MM-dd"
+    return formatter.string(from: date)
+  }
+
+  var day: TimeMapDay {
+    payload.days?.first(where: { $0.date == dateKey }) ?? TimeMapDay(
+      date: payload.date,
+      durationLabel: payload.durationLabel,
+      boxes: payload.boxes,
+      availableRanges: payload.availableRanges
+    )
+  }
+
+  var isToday: Bool { day.date == dateKey }
+
+  /// Nil once the stored schedule has run out, so it never claims an old state.
+  var state: TimeMapState? {
+    isToday ? payload.states?.last(where: { $0.date <= date }) : nil
+  }
 }
 
 private struct TimeMapProvider: TimelineProvider {
@@ -66,16 +110,14 @@ private struct TimeMapProvider: TimelineProvider {
 
   func getTimeline(in context: Context, completion: @escaping (Timeline<TimeMapEntry>) -> Void) {
     let payload = loadPayload() ?? .placeholder
-    let calendar = Calendar.autoupdatingCurrent
     let now = Date()
-    let nextHour = calendar.nextDate(
-      after: now,
-      matching: DateComponents(minute: 0, second: 0),
-      matchingPolicy: .nextTime
-    ) ?? now.addingTimeInterval(60 * 60)
-    var dates = [now]
-    dates.append(contentsOf: (0..<24).compactMap { calendar.date(byAdding: .hour, value: $0, to: nextHour) })
-    let entries = dates.map { TimeMapEntry(date: $0, payload: payload) }
+    let end = now.addingTimeInterval(24 * 60 * 60)
+    // Every half hour moves the hand; the states land exactly on the schedule.
+    let halfHour: TimeInterval = 30 * 60
+    let firstHalfHour = (now.timeIntervalSince1970 / halfHour).rounded(.down) * halfHour + halfHour
+    var dates = Set((0..<48).map { Date(timeIntervalSince1970: firstHalfHour + Double($0) * halfHour) })
+    dates.formUnion((payload.states ?? []).map(\.date))
+    let entries = ([now] + dates.filter { $0 > now && $0 <= end }.sorted()).map { TimeMapEntry(date: $0, payload: payload) }
     completion(Timeline(entries: entries, policy: .atEnd))
   }
 
@@ -117,15 +159,52 @@ private struct TimeMapDialView: View {
       Canvas { context, _ in
         drawDial(context: &context, size: size, origin: origin)
       }
+      .overlay {
+        if let state = entry.state {
+          stateView(state, radius: centerRadius(size: size))
+        }
+      }
     }
     .timeMapWidgetBackground(Color(hex: entry.payload.backgroundColor))
     .widgetURL(URL(string: "ethos://schedule"))
   }
 
+  /// The state needs more room than the total did.
+  private func centerRadius(size: CGFloat) -> CGFloat {
+    min(entry.state == nil ? 64 : 84, size / 2 - 29 - 45)
+  }
+
+  private func stateView(_ state: TimeMapState, radius: CGFloat) -> some View {
+    let foreground = Color(hex: entry.payload.foregroundColor)
+    return VStack(spacing: 2) {
+      HStack(spacing: 5) {
+        if let color = state.color {
+          Circle().fill(Color(hex: color)).frame(width: 8, height: 8)
+        }
+        Text(state.status)
+          .font(.system(size: 12, weight: .semibold))
+          .foregroundColor(Color(hex: entry.payload.mutedColor))
+      }
+      Text(state.title)
+        .font(.system(size: 18, weight: .black))
+        .foregroundColor(foreground)
+        .multilineTextAlignment(.center)
+        .lineLimit(2)
+      if let detail = state.detail {
+        Text(detail)
+          .font(.system(size: 13, weight: .semibold))
+          .foregroundColor(foreground)
+      }
+    }
+    .minimumScaleFactor(0.8)
+    .frame(width: radius * 1.65)
+  }
+
   private func drawDial(context: inout GraphicsContext, size: CGFloat, origin: CGPoint) {
     let center = TimeMapPoint(x: origin.x + size / 2, y: origin.y + size / 2)
     let radius = size / 2 - 29
-    let centerContentRadius = min(64, radius - 45)
+    let centerContentRadius = centerRadius(size: size)
+    let day = entry.day
     let foreground = Color(hex: entry.payload.foregroundColor)
     let background = Color(hex: entry.payload.backgroundColor)
     let muted = Color(hex: entry.payload.mutedColor)
@@ -136,7 +215,7 @@ private struct TimeMapDialView: View {
       lineWidth: 30
     )
 
-    for box in entry.payload.boxes {
+    for box in day.boxes {
       let start = minutes(box.startTime)
       let duration = max(1, blockDuration(startTime: box.startTime, endTime: box.endTime))
       let color = Color(hex: box.color)
@@ -175,7 +254,7 @@ private struct TimeMapDialView: View {
       context.stroke(tick, with: .color(foreground.opacity(entry.payload.isDark ? 0.34 : 0.25)), style: StrokeStyle(lineWidth: major ? 2 : 1.5, lineCap: .round))
     }
 
-    for range in entry.payload.availableRanges {
+    for range in day.availableRanges {
       let labelRadius = radius + 21
       let arcLength = 2 * CGFloat.pi * labelRadius * CGFloat(range.duration) / CGFloat(minutesInDay)
       let label = arcLength >= CGFloat(range.fullLabel.count) * 5.5 + 20 ? range.fullLabel : range.compactLabel
@@ -206,7 +285,7 @@ private struct TimeMapDialView: View {
       context.draw(text, at: CGPoint(x: point.x, y: point.y), anchor: .center)
     }
 
-    if isPayloadDateToday {
+    if entry.isToday {
       let components = Calendar.autoupdatingCurrent.dateComponents([.hour, .minute], from: entry.date)
       let nowMinutes = (components.hour ?? 0) * 60 + (components.minute ?? 0)
       let lineStart = point(minutes: nowMinutes, radius: centerContentRadius, center: center)
@@ -236,8 +315,9 @@ private struct TimeMapDialView: View {
       lineWidth: 1.5
     )
 
+    if entry.state != nil { return }
     let duration = context.resolve(
-      Text(entry.payload.durationLabel)
+      Text(day.durationLabel)
         .font(.system(size: 24, weight: .black))
         .foregroundColor(foreground)
     )
@@ -249,14 +329,6 @@ private struct TimeMapDialView: View {
         .foregroundColor(muted)
     )
     context.draw(mapLabel, at: CGPoint(x: center.x, y: center.y + 18), anchor: .center)
-  }
-
-  private var isPayloadDateToday: Bool {
-    let formatter = DateFormatter()
-    formatter.calendar = .autoupdatingCurrent
-    formatter.locale = Locale(identifier: "en_US_POSIX")
-    formatter.dateFormat = "yyyy-MM-dd"
-    return formatter.string(from: entry.date) == entry.payload.date
   }
 
   private func minutes(_ value: String) -> Int {

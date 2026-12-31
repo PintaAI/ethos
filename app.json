@@ -2,7 +2,7 @@
   "expo": {
     "name": "ethos",
     "slug": "ethos",
-    "version": "1.1.7",
+    "version": "1.1.8",
     "orientation": "portrait",
     "icon": "./assets/images/ios-icon-default.png",
     "scheme": "ethos",
@@ -53,6 +53,7 @@
       }
     },
     "android": {
+      "version": "1.1.7",
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -162,9 +163,10 @@
             {
               "name": "EthosNowWidget",
               "displayName": "Now",
-              "description": "See the current and next schedule block on your Lock Screen.",
+              "description": "See the current or next schedule block.",
               "ios": {
                 "supportedFamilies": [
+                  "systemSmall",
                   "accessoryRectangular",
                   "accessoryInline"
                 ]

@@ -18,16 +18,30 @@ export type TimeMapWidgetAvailableRange = {
   compactLabel: string;
 };
 
-export type TimeMapWidgetProps = {
+export type TimeMapWidgetDay = {
   date: string;
   durationLabel: string;
+  boxes: TimeMapWidgetBox[];
+  availableRanges: TimeMapWidgetAvailableRange[];
+};
+
+/** What the middle of the dial says from `timestamp` on. Leave a field out instead of passing null. */
+export type TimeMapWidgetState = {
+  timestamp: number;
+  status: string;
+  title: string;
+  detail?: string;
+  color?: string;
+};
+
+export type TimeMapWidgetProps = TimeMapWidgetDay & {
+  days: TimeMapWidgetDay[];
+  states: TimeMapWidgetState[];
   mapLabel: string;
   backgroundColor: string;
   foregroundColor: string;
   mutedColor: string;
   isDark: boolean;
-  boxes: TimeMapWidgetBox[];
-  availableRanges: TimeMapWidgetAvailableRange[];
 };
 
 function TimeMapWidgetBridge() {

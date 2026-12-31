@@ -19,7 +19,6 @@ import { CashflowStatsWidgetSync } from "@/components/widgets/CashflowStatsWidge
 import { NotesDataProvider } from "@/data/notes/NotesDataProvider";
 import { LifeFlowProvider } from "@/data/lifeflow/LifeFlowProvider";
 import { ScheduleWidgetsSync } from "@/components/widgets/ScheduleWidgetsSync";
-import { TimeMapWidgetSync } from "@/components/widgets/TimeMapWidgetSync";
 import { migrateCashflowDatabase } from "@/data/cashflow/schema";
 import { AppText as Text } from "@/components/AppText";
 import { configureForegroundNotifications, requestNotificationPermissionsAsync } from "@/lib/notifications";
@@ -138,7 +137,6 @@ function RootNavigator() {
                   <CashflowDataProvider>
                     <CashflowStatsWidgetSync />
                     <LifeFlowProvider>
-                      <TimeMapWidgetSync />
                       <ScheduleWidgetsSync />
                       <NotesDataProvider>
                         <SyncProvider>

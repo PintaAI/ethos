@@ -103,6 +103,8 @@ src/
 - `--non-interactive` still prints an Expo CLI warning; setting `CI=1` is the important part for export automation.
 - EAS Update only ships JS/assets to builds with the same runtime version. Because `runtimeVersion.policy = appVersion`, native/config/dependency changes usually require a new EAS build instead.
 - The sync migration and SDK 57 candidate uses app/runtime **1.1.7**. Ship its OTA updates only to that native baseline; production runtime1.1.5 and SDK 56 development runtime1.1.6 are incompatible. See `research/ethos-sync-release.md` for the migration and release sequence.
+- iOS is on app/runtime **1.1.8** since the schedule widgets; Android stays on **1.1.7** through `android.version` in `app.json` until it gets its own build. Publish each platform separately. iPhones still on the 1.1.7 store build do not receive 1.1.8 updates.
+- Time Map widget data must stay readable for older native builds: add optional fields, never rename or remove one that `plugins/native/EthosTimeMapWidget.swift` reads.
 - Record the Android/iOS update group dashboard URLs in the final response after publishing.
 
 ## Common Commands
