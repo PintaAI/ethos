@@ -1,5 +1,5 @@
 import { Circle, HStack, ProgressView, Spacer, Text, VStack } from "@expo/ui/swift-ui";
-import { background, containerBackground, font, foregroundStyle, frame, lineLimit, monospacedDigit, tint, widgetURL } from "@expo/ui/swift-ui/modifiers";
+import { background, containerBackground, font, foregroundStyle, frame, lineLimit, monospacedDigit, padding, tint, widgetURL } from "@expo/ui/swift-ui/modifiers";
 import { createWidget, type WidgetEnvironment } from "expo-widgets";
 
 /** Leave a field out instead of passing null or undefined: iOS cannot store those. */
@@ -25,8 +25,9 @@ function NowWidget(props: NowWidgetProps, environment: WidgetEnvironment) {
   const small = environment.widgetFamily === "systemSmall";
   const backgroundColor = small ? props.backgroundColor ?? "#FFFFFF" : "clear";
   const root = [
-    // A tinted Home Screen would turn this into a solid block.
-    ...(small && environment.widgetRenderingMode !== "accented" ? [background(backgroundColor)] : []),
+    // iOS 16 has neither margins nor a container background. Later versions shade the
+    // container, so painting the colour here again would show up as a box.
+    ...(small && !environment.widgetContentMargins ? [padding({ all: 16 }), background(backgroundColor)] : []),
     containerBackground(backgroundColor, "widget"),
     widgetURL("ethos://schedule"),
   ];
