@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Alert, Pressable, RefreshControl, ScrollView, View, type AlertButton } from "react-native";
+import { AccessibilityInfo, Alert, Pressable, RefreshControl, ScrollView, View, type AlertButton } from "react-native";
 import * as Haptics from "expo-haptics";
 import { router, Stack } from "expo-router";
 import { useTranslation } from "react-i18next";
@@ -14,6 +14,7 @@ import { useLifeFlow } from "@/data/lifeflow/LifeFlowProvider";
 import type { ItemOccurrence } from "@/data/lifeflow/types";
 import { MonthView } from "@/features/lifeflow/MonthView";
 import { monthGridRange, shiftMonth } from "@/features/lifeflow/monthGrid";
+import { getScheduleStatus } from "@/features/lifeflow/scheduleStatus";
 import { ScheduleTimeline } from "@/features/lifeflow/ScheduleTimeline";
 import { WeekView } from "@/features/lifeflow/WeekView";
 import { weekRange } from "@/features/lifeflow/weekGrid";
@@ -34,7 +35,7 @@ export default function ScheduleScreen() {
   const [date, setDate] = useState(flow.today);
   const [dialInteracting, setDialInteracting] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [lastMove, setLastMove] = useState<{ startTime: string; endTime: string; undo: () => Promise<void> } | null>(null);
+  const [lastMove, setLastMove] = useState<{ undo: () => Promise<void> } | null>(null);
   const [now, setNow] = useState(() => new Date());
   const showDate = (next: string) => {
     setDate(next);
@@ -105,6 +106,25 @@ export default function ScheduleScreen() {
       ),
     0,
   );
+  const dialSummary = () => {
+    // Another day has no "now", so it shows how much is planned.
+    if (nowMinutes === null) return { label: t("timeBoxing.planned"), title: formatDuration(t, minutes) };
+    const status = getScheduleStatus(occurrences, continued, nowMinutes);
+    if (status.type === "done" || status.type === "free") {
+      return { label: t("timeBoxing.now"), title: t(status.type === "done" ? "timeBoxing.dayDone" : "timeBoxing.free") };
+    }
+    const duration = formatDuration(t, status.minutes);
+    const { name, color, startTime } = status.item;
+    if (status.type === "next") {
+      return { label: t("timeBoxing.next"), title: name, color, detail: t("timeBoxing.startsIn", { startTime, duration }) };
+    }
+    return {
+      label: t(status.type === "break" ? "timeBoxing.onBreak" : "timeBoxing.now"),
+      title: name,
+      color,
+      detail: t("timeBoxing.remaining", { duration }),
+    };
+  };
   const askDragScope = () =>
     new Promise<"occurrence" | "series" | null>((resolve) => {
       Alert.alert(
@@ -167,7 +187,8 @@ export default function ScheduleScreen() {
           },
         });
       } else await flow.updateItem(item.itemId, { startTime, endTime });
-      setLastMove({ startTime, endTime, undo });
+      setLastMove({ undo });
+      AccessibilityInfo.announceForAccessibility(t("timeBoxing.movedTo", { startTime, endTime }));
       return true;
     } catch (error) {
       Alert.alert(
@@ -357,39 +378,23 @@ export default function ScheduleScreen() {
           />
         ) : (
           <>
-            <View>
-              <TimeMapDial
-                key={date}
-                boxes={timed}
-                nowMinutes={nowMinutes}
-                selectedId={selectedId}
-                durationLabel={formatDuration(t, minutes)}
-                mapLabel={t("timeBoxing.planned")}
-                onUpdateBox={updateRange}
-                onSelect={(id) => {
-                  setSelectedId(id);
-                  setLastMove(null);
-                }}
-                onInteractionChange={setDialInteracting}
-              />
-              {/* Fixed height, so selecting a block never shifts the list below. */}
-              <View className="h-10 flex-row items-center justify-center gap-3">
-                {lastMove ? (
-                  <>
-                    <Text accessibilityLiveRegion="polite" className="text-sm" style={{ color: theme.colors.muted }}>
-                      {t("timeBoxing.movedTo", { startTime: lastMove.startTime, endTime: lastMove.endTime })}
-                    </Text>
-                    <DialAction label={t("timeBoxing.undo")} onPress={undoMove} />
-                  </>
-                ) : selected ? (
-                  <DialAction label={t("common.edit")} onPress={() => edit(selected)} />
-                ) : timed.length > 0 ? (
-                  <Text className="text-xs" style={{ color: theme.colors.muted }}>
-                    {t("timeBoxing.holdToMove")}
-                  </Text>
-                ) : null}
-              </View>
-            </View>
+            <TimeMapDial
+              key={date}
+              boxes={timed}
+              nowMinutes={nowMinutes}
+              selectedId={selectedId}
+              summary={dialSummary()}
+              hint={timed.length > 0 ? t("timeBoxing.holdToMove") : undefined}
+              action={lastMove
+                ? { label: t("timeBoxing.undo"), onPress: undoMove }
+                : selected ? { label: t("common.edit"), onPress: () => edit(selected) } : undefined}
+              onUpdateBox={updateRange}
+              onSelect={(id) => {
+                setSelectedId(id);
+                setLastMove(null);
+              }}
+              onInteractionChange={setDialInteracting}
+            />
             <ScheduleTimeline
               occurrences={occurrences}
               continued={continued}
@@ -469,22 +474,5 @@ export default function ScheduleScreen() {
         )}
       </ScrollView>
     </>
-  );
-}
-
-function DialAction({ label, onPress }: { label: string; onPress: () => void }) {
-  const theme = useAppTheme();
-  return (
-    <Pressable
-      accessibilityRole="button"
-      hitSlop={6}
-      onPress={onPress}
-      className="rounded-full px-4 py-2"
-      style={{ backgroundColor: alpha(theme.colors.primary, 0.12) }}
-    >
-      <Text className="text-sm font-bold" style={{ color: theme.colors.primary }}>
-        {label}
-      </Text>
-    </Pressable>
   );
 }

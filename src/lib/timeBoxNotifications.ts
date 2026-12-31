@@ -1,9 +1,11 @@
+import { Directory, File, Paths } from "expo-file-system";
 import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
 
 import i18n from "@/i18n";
 import type { ItemOccurrence } from "@/data/lifeflow/types";
-import { parseDateKey } from "@/lib/date";
+import { blockBadgePng } from "@/lib/blockBadge";
+import { parseDateKey, toDateKey } from "@/lib/date";
 import {
   DEFAULT_NOTIFICATION_CHANNEL_ID,
   notificationsAreAllowedAsync,
@@ -96,9 +98,9 @@ async function reconcileTimeBoxNotificationsNowAsync(
   }
 
   const now = Date.now();
-  const desired = timeBoxes
-    .filter((box) => !box.completed)
-    .flatMap(createEvents)
+  const pending = timeBoxes.filter((box) => !box.completed);
+  const desired = pending
+    .flatMap((box) => createEvents(box, pending))
     .filter((event) => event.date.getTime() > now)
     .sort((first, second) => first.date.getTime() - second.date.getTime())
     .slice(0, MAX_SCHEDULED_EVENTS);
@@ -115,6 +117,7 @@ async function reconcileTimeBoxNotificationsNowAsync(
       && desiredEvent
       && notification.content.title === desiredEvent.title
       && notification.content.body === desiredEvent.body
+      && (data.color ?? null) === desiredEvent.box.color
     ) {
       retainedKeys.add(key);
       continue;
@@ -132,7 +135,9 @@ async function reconcileTimeBoxNotificationsNowAsync(
         body: event.body,
         sound: "default",
         color: event.box.color ?? undefined,
+        attachments: colorAttachments(event.box.color),
         data: {
+          ...(event.box.color ? { color: event.box.color } : {}),
           kind: TIME_BOX_NOTIFICATION_KIND,
           occurrenceId: event.box.id,
           event: event.event,
@@ -149,54 +154,71 @@ async function reconcileTimeBoxNotificationsNowAsync(
   }
 }
 
-function createEvents(box: TimedNotificationOccurrence): TimeBoxNotificationEvent[] {
+function createEvents(box: TimedNotificationOccurrence, boxes: TimedNotificationOccurrence[]): TimeBoxNotificationEvent[] {
   const startDate = dateAtTime(box.date, box.startTime);
-  const endDate = dateAtTime(box.date, box.endTime);
-  if (timeToMinutes(box.endTime) < timeToMinutes(box.startTime)) {
-    endDate.setDate(endDate.getDate() + 1);
-  }
-  const blockEvents: TimeBoxNotificationEvent[] = [
-    {
-      box,
-      event: "start",
-      date: startDate,
-      title: i18n.t("timeBoxing.startNotificationTitle", { title: box.title }),
-      body: i18n.t("timeBoxing.startNotificationBody", {
-        startTime: box.startTime,
-        endTime: box.endTime,
-      }),
-    },
-    {
+  const endDate = endOf(box);
+  const time = `${box.startTime}–${box.endTime}`;
+  const events: TimeBoxNotificationEvent[] = [];
+  if (box.notifyStart) events.push({ box, event: "start", date: startDate, title: box.title, body: time });
+
+  const following = boxes
+    .filter((other) => other !== box)
+    .map((other) => ({ box: other, start: dateAtTime(other.date, other.startTime) }))
+    .filter((other) => other.start >= endDate && toDateKey(other.start) === toDateKey(endDate))
+    .sort((first, second) => first.start.getTime() - second.start.getTime());
+  // A block that starts right away announces itself; two notifications at once say the same.
+  const announced = following.some((other) => other.box.notifyStart && other.start.getTime() === endDate.getTime());
+  if (box.notifyEnd && !announced) {
+    const next = following[0]?.box;
+    events.push({
       box,
       event: "end",
       date: endDate,
-      title: i18n.t("timeBoxing.endNotificationTitle", { title: box.title }),
-      body: i18n.t("timeBoxing.endNotificationBody", { endTime: box.endTime }),
-    },
-  ];
-  const selectedBlockEvents = blockEvents.filter((event) =>
-    event.event === "start" ? box.notifyStart : box.notifyEnd,
-  );
-  const breakEvents = getTimeBoxBreakRanges(box.startTime, box.endTime, box.breakDurations).flatMap((timeBoxBreak, index): TimeBoxNotificationEvent[] => [
-    {
+      title: `${box.title} ✓`,
+      body: next ? i18n.t("timeBoxing.nextBlockNotification", { title: next.title, startTime: next.startTime }) : time,
+    });
+  }
+
+  getTimeBoxBreakRanges(box.startTime, box.endTime, box.breakDurations).forEach((timeBoxBreak, index) => {
+    events.push({
       box,
       event: `break-start-${index}`,
       date: dateAtOffset(box.date, box.startTime, timeBoxBreak.startOffset),
-      title: i18n.t("timeBoxing.breakStartNotificationTitle"),
-      body: i18n.t("timeBoxing.breakStartNotificationBody", {
-        title: box.title,
-        minutes: timeBoxBreak.duration,
-      }),
-    },
-    {
+      title: i18n.t("timeBoxing.breakNotification", { minutes: timeBoxBreak.duration }),
+      body: box.title,
+    }, {
       box,
       event: `break-resume-${index}`,
       date: dateAtOffset(box.date, box.startTime, timeBoxBreak.endOffset),
-      title: i18n.t("timeBoxing.breakResumeNotificationTitle"),
-      body: i18n.t("timeBoxing.breakResumeNotificationBody", { title: box.title }),
-    },
-  ]);
-  return [...selectedBlockEvents, ...breakEvents];
+      title: i18n.t("timeBoxing.resumeNotification", { title: box.title }),
+      body: i18n.t("timeBoxing.untilTime", { endTime: box.endTime }),
+    });
+  });
+  return events;
+}
+
+/** iOS cannot tint the app icon, so the block's colour comes as a thumbnail. */
+function colorAttachments(color: string | null) {
+  if (Platform.OS !== "ios" || !color) return undefined;
+  try {
+    const png = blockBadgePng(color);
+    if (!png) return undefined;
+    const directory = new Directory(Paths.cache, "notification-badges");
+    directory.create({ idempotent: true, intermediates: true });
+    // iOS moves the file away when it schedules, so every notification needs its own.
+    const file = new File(directory, `${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`}.png`);
+    file.write(png);
+    return [{ identifier: "block-color", url: file.uri, type: "public.png", typeHint: "public.png" }];
+  } catch (error) {
+    console.warn("Failed to add the block color to a notification", error);
+    return undefined;
+  }
+}
+
+function endOf(box: TimedNotificationOccurrence) {
+  const date = dateAtTime(box.date, box.endTime);
+  if (timeToMinutes(box.endTime) < timeToMinutes(box.startTime)) date.setDate(date.getDate() + 1);
+  return date;
 }
 
 function dateAtTime(dateKey: string, time: string) {

@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import * as Haptics from "expo-haptics";
-import { useWindowDimensions, View, type AccessibilityActionEvent } from "react-native";
+import { Pressable, useWindowDimensions, View, type AccessibilityActionEvent } from "react-native";
 import Svg, { Circle, G, Line, Path, Text as SvgText, TextPath } from "react-native-svg";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 
 import { AppText as Text } from "@/components/AppText";
+import { MarqueeText } from "@/components/MarqueeText";
 import { boxesNearMinutes, dragDialRange, sameDialRange, SNAP_MINUTES, type DialDragMode, type DialRange } from "@/components/lifeflow/dialDrag";
 import { useAppTheme } from "@/components/provider/AppTheme";
 import type { ItemOccurrence } from "@/data/lifeflow/types";
@@ -17,8 +18,11 @@ type TimeMapDialProps = {
   /** Minutes since midnight, or null when the dial does not show today. */
   nowMinutes: number | null;
   selectedId: string | null;
-  durationLabel: string;
-  mapLabel: string;
+  /** Shown in the middle while no block is selected. */
+  summary: { label: string; title: string; detail?: string; color?: string | null };
+  hint?: string;
+  /** The one thing to do with the selected block. */
+  action?: { label: string; onPress: () => void };
   onUpdateBox?: (box: TimedItemOccurrence, startTime: string, endTime: string) => Promise<boolean>;
   onSelect: (id: string | null) => void;
   onInteractionChange?: (active: boolean) => void;
@@ -37,6 +41,7 @@ const END_HANDLE_OFFSET_MINUTES = 10;
 const REVERSED_LABEL_RADIUS_OFFSET = 5;
 const BLOCK_LABEL_RADIUS_OFFSET = -6;
 const BLOCK_CORNER_RADIUS = 4;
+const centerText = { maxFontSizeMultiplier: 1.1 };
 
 export const TIME_BOX_COLORS = ["#5B8CFF", "#FF9F43", "#2ECF8F", "#E76BA7", "#9B7EDE", "#35B8C8"];
 
@@ -157,7 +162,7 @@ function getAvailableRanges(ranges: { startTime: string; endTime: string }[]) {
   return available;
 }
 
-export function TimeMapDial({ boxes, nowMinutes, selectedId, durationLabel, mapLabel, onUpdateBox, onSelect, onInteractionChange }: TimeMapDialProps) {
+export function TimeMapDial({ boxes, nowMinutes, selectedId, summary, hint, action, onUpdateBox, onSelect, onInteractionChange }: TimeMapDialProps) {
   const { t } = useTranslation();
   const appTheme = useAppTheme();
   const { width } = useWindowDimensions();
@@ -168,7 +173,11 @@ export function TimeMapDial({ boxes, nowMinutes, selectedId, durationLabel, mapL
   const trackColor = alpha(appTheme.colors.foreground, appTheme.isDark ? 0.12 : 0.09);
   const tickColor = alpha(appTheme.colors.foreground, appTheme.isDark ? 0.34 : 0.25);
   const labelColor = alpha(appTheme.colors.foreground, 0.58);
-  const centerContentRadius = Math.min(64, radius - 45);
+  // As large as the hour labels allow.
+  const centerContentRadius = Math.min(84, radius - 45);
+  const centerTextWidth = centerContentRadius * 1.72;
+  // The circle cannot grow with the text, so the text follows the circle.
+  const centerTextSize = Math.min(appTheme.textSize, 19) * Math.max(0.8, centerContentRadius / 84);
   const nowPosition = nowMinutes ?? 0;
   const nowLineStart = pointForMinutes(nowPosition, centerContentRadius, center);
   const nowPoint = pointForMinutes(nowPosition, radius + 5, center);
@@ -512,27 +521,57 @@ export function TimeMapDial({ boxes, nowMinutes, selectedId, durationLabel, mapL
           />
         </Svg>
 
-        <View pointerEvents="none" className="absolute inset-0 items-center justify-center">
-          {selectedBox && selectedRange ? (
-            <>
-              <Text numberOfLines={2} className="text-center text-base font-black" style={{ color: appTheme.colors.foreground, maxWidth: centerContentRadius * 1.7 }}>
-                {selectedBox.name}
+        {/* Only the button takes touches: the dial reads positions relative to itself. */}
+        <View pointerEvents="box-none" className="absolute inset-0 items-center justify-center gap-1.5">
+          <View pointerEvents="none" className="items-center gap-0.5" style={{ maxWidth: centerTextWidth }}>
+            {selectedBox && selectedRange ? (
+              <>
+                <MarqueeText {...centerText} maxWidth={centerTextWidth} className="font-black" style={{ fontSize: centerTextSize, color: appTheme.colors.foreground }}>
+                  {selectedBox.name}
+                </MarqueeText>
+                <Text {...centerText} numberOfLines={1} className="font-bold" style={{ fontSize: centerTextSize * 0.75, color: appTheme.colors.foreground }}>
+                  {selectedRange.startTime}–{selectedRange.endTime}
+                </Text>
+                <Text {...centerText} numberOfLines={1} style={{ fontSize: centerTextSize * 0.75, color: appTheme.colors.muted }}>
+                  {formatDuration(t, selectedDuration)}
+                </Text>
+              </>
+            ) : (
+              <>
+                <View className="flex-row items-center gap-1.5">
+                  {summary.color ? <View className="h-2 w-2 rounded-full" style={{ backgroundColor: summary.color }} /> : null}
+                  <Text {...centerText} numberOfLines={1} className="font-semibold" style={{ fontSize: centerTextSize * 0.75, color: appTheme.colors.muted }}>
+                    {summary.label}
+                  </Text>
+                </View>
+                <MarqueeText {...centerText} maxWidth={centerTextWidth} className="font-black" style={{ fontSize: centerTextSize * 1.1, color: appTheme.colors.foreground }}>
+                  {summary.title}
+                </MarqueeText>
+                {summary.detail ? (
+                  <Text {...centerText} numberOfLines={1} className="font-semibold" style={{ fontSize: centerTextSize * 0.85, color: appTheme.colors.foreground }}>
+                    {summary.detail}
+                  </Text>
+                ) : null}
+              </>
+            )}
+          </View>
+          {selectedBox && action ? (
+            <Pressable
+              accessibilityRole="button"
+              hitSlop={6}
+              onPress={action.onPress}
+              className="rounded-full px-4 py-1.5"
+              style={{ backgroundColor: alpha(appTheme.colors.primary, 0.12) }}
+            >
+              <Text {...centerText} className="font-bold" style={{ fontSize: centerTextSize * 0.85, color: appTheme.colors.primary }}>{action.label}</Text>
+            </Pressable>
+          ) : !selectedBox && hint ? (
+            <View pointerEvents="none" style={{ maxWidth: centerContentRadius * 1.5 }}>
+              <Text {...centerText} numberOfLines={2} className="text-center" style={{ color: appTheme.colors.muted, fontSize: 10 }}>
+                {hint}
               </Text>
-              <Text className="text-xs font-bold" style={{ color: appTheme.colors.foreground }}>
-                {selectedRange.startTime}–{selectedRange.endTime}
-              </Text>
-              <Text className="text-xs" style={{ color: appTheme.colors.muted }}>
-                {formatDuration(t, selectedDuration)}
-              </Text>
-            </>
-          ) : (
-            <>
-              <Text className="text-2xl font-black" style={{ color: appTheme.colors.foreground }}>{durationLabel}</Text>
-              <Text numberOfLines={1} className="max-w-36 text-xs font-semibold uppercase tracking-[1.5px]" style={{ color: appTheme.colors.muted }}>
-                {mapLabel}
-              </Text>
-            </>
-          )}
+            </View>
+          ) : null}
         </View>
 
         {selectedStartPoint && selectedRange ? (

@@ -158,6 +158,28 @@
                   "systemLarge"
                 ]
               }
+            },
+            {
+              "name": "EthosNowWidget",
+              "displayName": "Now",
+              "description": "See the current and next schedule block on your Lock Screen.",
+              "ios": {
+                "supportedFamilies": [
+                  "accessoryRectangular",
+                  "accessoryInline"
+                ]
+              }
+            },
+            {
+              "name": "EthosScheduleListWidget",
+              "displayName": "Schedule",
+              "description": "See today's schedule as a list.",
+              "ios": {
+                "supportedFamilies": [
+                  "systemMedium",
+                  "systemLarge"
+                ]
+              }
             }
           ]
         }

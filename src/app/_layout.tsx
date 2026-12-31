@@ -18,6 +18,7 @@ import { CashflowDataProvider } from "@/data/cashflow/CashflowDataProvider";
 import { CashflowStatsWidgetSync } from "@/components/widgets/CashflowStatsWidgetSync";
 import { NotesDataProvider } from "@/data/notes/NotesDataProvider";
 import { LifeFlowProvider } from "@/data/lifeflow/LifeFlowProvider";
+import { ScheduleWidgetsSync } from "@/components/widgets/ScheduleWidgetsSync";
 import { TimeMapWidgetSync } from "@/components/widgets/TimeMapWidgetSync";
 import { migrateCashflowDatabase } from "@/data/cashflow/schema";
 import { AppText as Text } from "@/components/AppText";
@@ -138,6 +139,7 @@ function RootNavigator() {
                     <CashflowStatsWidgetSync />
                     <LifeFlowProvider>
                       <TimeMapWidgetSync />
+                      <ScheduleWidgetsSync />
                       <NotesDataProvider>
                         <SyncProvider>
                           <DrawerProvider>
