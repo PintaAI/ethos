@@ -116,7 +116,8 @@
         "expo-notifications",
         {
           "color": "#208AEF",
-          "defaultChannel": "default"
+          "defaultChannel": "default",
+          "sounds": ["./assets/sounds/timer_done.wav"]
         }
       ],
       "expo-background-task",

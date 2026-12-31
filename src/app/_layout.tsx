@@ -18,6 +18,7 @@ import { CashflowDataProvider } from "@/data/cashflow/CashflowDataProvider";
 import { CashflowStatsWidgetSync } from "@/components/widgets/CashflowStatsWidgetSync";
 import { NotesDataProvider } from "@/data/notes/NotesDataProvider";
 import { LifeFlowProvider } from "@/data/lifeflow/LifeFlowProvider";
+import { timerBlockId } from "@/features/lifeflow/blockTimer";
 import { ScheduleWidgetsSync } from "@/components/widgets/ScheduleWidgetsSync";
 import { migrateCashflowDatabase } from "@/data/cashflow/schema";
 import { AppText as Text } from "@/components/AppText";
@@ -32,11 +33,16 @@ configureForegroundNotifications();
 
 function useNotificationNavigation() {
   useEffect(() => {
-    const redirect = (response: Notifications.NotificationResponse) => {
+    const redirect = (response: Notifications.NotificationResponse, launched = false) => {
       if (response.actionIdentifier !== Notifications.DEFAULT_ACTION_IDENTIFIER) return;
 
       const data = response.notification.request.content.data;
-      if (data?.url === "/summary" && data.period === "lastMonth") {
+      const block = timerBlockId(data);
+      if (block) {
+        // Closing the timer after a cold start should land on the schedule.
+        if (launched) router.replace("/schedule");
+        router.push({ pathname: "/timer", params: { block } });
+      } else if (data?.url === "/summary" && data.period === "lastMonth") {
         const now = new Date();
         const start = new Date(now.getFullYear(), now.getMonth() - 1, 1);
         const end = new Date(now.getFullYear(), now.getMonth(), 0);
@@ -58,9 +64,9 @@ function useNotificationNavigation() {
     };
 
     const initialResponse = Notifications.getLastNotificationResponse();
-    if (initialResponse) redirect(initialResponse);
+    if (initialResponse) redirect(initialResponse, true);
 
-    const subscription = Notifications.addNotificationResponseReceivedListener(redirect);
+    const subscription = Notifications.addNotificationResponseReceivedListener((response) => redirect(response));
     return () => subscription.remove();
   }, []);
 }
@@ -153,6 +159,7 @@ function RootNavigator() {
                     <Stack.Screen name="(lifeflow)" options={{ headerShown: false, animation: "fade" }} />
                     <Stack.Screen name="(onboarding)" options={{ headerShown: false }} />
                     <Stack.Screen name="inbound-share" options={{ headerShown: false }} />
+                    <Stack.Screen name="timer" options={{ headerShown: false, animation: "fade" }} dangerouslySingular={() => "timer"} />
                     <Stack.Screen
                       name="auth"
                       options={Platform.select({

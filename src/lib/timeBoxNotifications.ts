@@ -4,6 +4,7 @@ import { Platform } from "react-native";
 
 import i18n from "@/i18n";
 import type { ItemOccurrence } from "@/data/lifeflow/types";
+import type { TimedBlock } from "@/features/lifeflow/blockTimer";
 import { blockBadgePng } from "@/lib/blockBadge";
 import { parseDateKey, toDateKey } from "@/lib/date";
 import {
@@ -12,11 +13,15 @@ import {
   prepareDefaultNotificationChannelAsync,
   requestNotificationPermissionsAsync,
 } from "@/lib/notifications";
-import { getTimeBoxBreakRanges, timeToMinutes } from "@/lib/timeBox";
+import { getTimeBoxBreakRanges, getTimeBoxDates, timeToMinutes } from "@/lib/timeBox";
 
 const TIME_BOX_NOTIFICATION_KIND = "item-occurrence-reminder";
+const TIMER_NOTIFICATION_ID = "block-timer";
+// Android ties sounds to channels, so there the timer keeps the default sound.
+const TIMER_SOUND = Platform.OS === "ios" ? "timer_done.wav" : "default";
 const MAX_SCHEDULED_EVENTS = 40;
 let reconcileQueue: Promise<void> = Promise.resolve();
+let timerBlock: TimedBlock | null = null;
 
 type ReconcileNotificationOptions = {
   requestPermission?: boolean;
@@ -48,7 +53,7 @@ export function reconcileItemOccurrenceNotificationsAsync(
   occurrences: ItemOccurrence[],
   options: ReconcileNotificationOptions = {},
 ) {
-  return enqueueReconciliation(occurrences.filter(
+  const snapshot = occurrences.filter(
     (occurrence): occurrence is ItemOccurrence & { startTime: string; endTime: string } => occurrence.startTime !== null && occurrence.endTime !== null,
   ).map((occurrence) => ({
     id: occurrence.id,
@@ -61,16 +66,109 @@ export function reconcileItemOccurrenceNotificationsAsync(
     completed: occurrence.kind === "habit" && occurrence.completed,
     notifyStart: occurrence.notifyStart !== false,
     notifyEnd: occurrence.notifyEnd !== false,
-  })), options);
+  }));
+  return enqueue(async () => {
+    await reconcileTimeBoxNotificationsNowAsync(snapshot, options);
+    if (timerBlock && !options.shouldCancel?.()) await scheduleTimerEndAsync();
+  });
 }
 
-function enqueueReconciliation(
-  snapshot: TimedNotificationOccurrence[],
-  options: ReconcileNotificationOptions,
-) {
-  const next = reconcileQueue
-    .catch(() => undefined)
-    .then(() => reconcileTimeBoxNotificationsNowAsync(snapshot, options));
+/** Makes sure the end of this block sounds, also when its own end notification is off or the phone is locked. */
+export function startBlockTimerAlertAsync(block: TimedBlock) {
+  return enqueue(async () => {
+    timerBlock = block;
+    await scheduleTimerEndAsync();
+  });
+}
+
+export function stopBlockTimerAlertAsync() {
+  return enqueue(async () => {
+    timerBlock = null;
+    if (Platform.OS !== "ios" && Platform.OS !== "android") return;
+    for (const notification of await Notifications.getAllScheduledNotificationsAsync()) {
+      if (notification.identifier === TIMER_NOTIFICATION_ID) {
+        await Notifications.cancelScheduledNotificationAsync(TIMER_NOTIFICATION_ID);
+      } else if (notification.content.data?.timer === true) await setTimerSoundAsync(notification, false);
+    }
+  });
+}
+
+/** Android may hold a scheduled notification back for minutes; an open timer knows better. */
+export function ringBlockTimerAsync() {
+  return enqueue(async () => {
+    if (Platform.OS !== "android" || !timerBlock) return;
+    const late = await findScheduledAtAsync(endOf(timerBlock).getTime());
+    if (!late) return;
+    const { title, body, data } = late.content;
+    await Notifications.cancelScheduledNotificationAsync(late.identifier);
+    await Notifications.scheduleNotificationAsync({
+      content: notificationContent(title, body, { ...data }),
+      trigger: { channelId: DEFAULT_NOTIFICATION_CHANNEL_ID },
+    });
+  });
+}
+
+async function scheduleTimerEndAsync() {
+  if (!timerBlock || (Platform.OS !== "ios" && Platform.OS !== "android")) return;
+  const block = timerBlock;
+  const date = endOf(block);
+  await Notifications.cancelScheduledNotificationAsync(TIMER_NOTIFICATION_ID);
+  if (date.getTime() <= Date.now() || !await notificationsAreAllowedAsync()) return;
+  // The block's own end, or a block that starts right away, already sounds at that moment.
+  const announced = await findScheduledAtAsync(date.getTime());
+  if (announced) {
+    if (announced.content.data?.timer !== true) await setTimerSoundAsync(announced, true);
+    return;
+  }
+  await prepareDefaultNotificationChannelAsync();
+  await Notifications.scheduleNotificationAsync({
+    identifier: TIMER_NOTIFICATION_ID,
+    content: notificationContent(`${block.name} ✓`, `${block.startTime}–${block.endTime}`, {
+      color: block.color, kind: TIMER_NOTIFICATION_ID, scheduledAt: date.getTime(), timer: true, url: "/schedule",
+    }),
+    trigger: dateTrigger(date),
+  });
+}
+
+/** Scheduling under the same identifier replaces the notification. */
+async function setTimerSoundAsync({ identifier, content }: Notifications.NotificationRequest, timer: boolean) {
+  if (TIMER_SOUND === "default") return;
+  await Notifications.scheduleNotificationAsync({
+    identifier,
+    content: notificationContent(content.title, content.body, { ...content.data, timer }),
+    trigger: dateTrigger(new Date(Number(content.data?.scheduledAt))),
+  });
+}
+
+function notificationContent(title: string | null, body: string | null, data: Record<string, unknown>): Notifications.NotificationContentInput {
+  const color = typeof data.color === "string" ? data.color : null;
+  return {
+    title,
+    body,
+    sound: data.timer === true ? TIMER_SOUND : "default",
+    color: color ?? undefined,
+    attachments: colorAttachments(color),
+    data,
+  };
+}
+
+async function findScheduledAtAsync(time: number) {
+  const scheduled = await Notifications.getAllScheduledNotificationsAsync();
+  return scheduled.find(({ content }) => (
+    [TIME_BOX_NOTIFICATION_KIND, TIMER_NOTIFICATION_ID].includes(String(content.data?.kind)) && content.data?.scheduledAt === time
+  ));
+}
+
+function dateTrigger(date: Date): Notifications.DateTriggerInput {
+  return {
+    type: Notifications.SchedulableTriggerInputTypes.DATE,
+    date,
+    channelId: Platform.OS === "android" ? DEFAULT_NOTIFICATION_CHANNEL_ID : undefined,
+  };
+}
+
+function enqueue(task: () => Promise<void>) {
+  const next = reconcileQueue.catch(() => undefined).then(task);
   reconcileQueue = next;
   return next;
 }
@@ -130,26 +228,15 @@ async function reconcileTimeBoxNotificationsNowAsync(
   for (const event of desired.filter((item) => !retainedKeys.has(eventKey(item)))) {
     if (options.shouldCancel?.()) return;
     await Notifications.scheduleNotificationAsync({
-      content: {
-        title: event.title,
-        body: event.body,
-        sound: "default",
-        color: event.box.color ?? undefined,
-        attachments: colorAttachments(event.box.color),
-        data: {
-          ...(event.box.color ? { color: event.box.color } : {}),
-          kind: TIME_BOX_NOTIFICATION_KIND,
-          occurrenceId: event.box.id,
-          event: event.event,
-          scheduledAt: event.date.getTime(),
-          url: "/schedule",
-        },
-      },
-      trigger: {
-        type: Notifications.SchedulableTriggerInputTypes.DATE,
-        date: event.date,
-        channelId: Platform.OS === "android" ? DEFAULT_NOTIFICATION_CHANNEL_ID : undefined,
-      },
+      content: notificationContent(event.title, event.body, {
+        ...(event.box.color ? { color: event.box.color } : {}),
+        kind: TIME_BOX_NOTIFICATION_KIND,
+        occurrenceId: event.box.id,
+        event: event.event,
+        scheduledAt: event.date.getTime(),
+        url: "/schedule",
+      }),
+      trigger: dateTrigger(event.date),
     });
   }
 }
@@ -215,10 +302,8 @@ function colorAttachments(color: string | null) {
   }
 }
 
-function endOf(box: TimedNotificationOccurrence) {
-  const date = dateAtTime(box.date, box.endTime);
-  if (timeToMinutes(box.endTime) < timeToMinutes(box.startTime)) date.setDate(date.getDate() + 1);
-  return date;
+function endOf(box: { date: string; startTime: string; endTime: string }) {
+  return getTimeBoxDates(box.date, box.startTime, box.endTime).end;
 }
 
 function dateAtTime(dateKey: string, time: string) {

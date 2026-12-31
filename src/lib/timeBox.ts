@@ -1,3 +1,5 @@
+import { parseDateKey } from "./date.ts";
+
 const MINUTES_IN_DAY = 24 * 60;
 const MINIMUM_FOCUS_SEGMENT_MINUTES = 5;
 
@@ -15,6 +17,15 @@ export function getTimeBoxDuration(startTime: string, endTime: string) {
   const end = timeToMinutes(endTime);
   if (start === end) return 0;
   return end > start ? end - start : MINUTES_IN_DAY - start + end;
+}
+
+/** The moments a block starting on `date` begins and ends, also across midnight. */
+export function getTimeBoxDates(date: string, startTime: string, endTime: string) {
+  const start = parseDateKey(date);
+  start.setHours(0, timeToMinutes(startTime), 0, 0);
+  const end = parseDateKey(date);
+  end.setHours(isOvernightTimeBox(startTime, endTime) ? 24 : 0, timeToMinutes(endTime), 0, 0);
+  return { start, end };
 }
 
 export function minutesToTime(value: number) {

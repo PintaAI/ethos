@@ -217,6 +217,8 @@ const id = {
     holdToMove: "Tahan blok untuk geser",
     free: "Kosong",
     dayDone: "Semua selesai",
+    timerDone: "Selesai",
+    openSchedule: "Buka jadwal",
     onBreak: "Istirahat",
     startsIn: "{{startTime}} · {{duration}} lagi",
     movedTo: "Dipindah ke {{startTime}}–{{endTime}}",

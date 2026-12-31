@@ -217,6 +217,8 @@ const en = {
     holdToMove: "Hold a block to move it",
     free: "Free",
     dayDone: "All done",
+    timerDone: "Done",
+    openSchedule: "Open schedule",
     onBreak: "On a break",
     startsIn: "{{startTime}} · in {{duration}}",
     movedTo: "Moved to {{startTime}}–{{endTime}}",

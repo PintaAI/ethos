@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ActivityIndicator, View } from "react-native";
-import { router, type Href } from "expo-router";
+import { router, useIsFocused, type Href } from "expo-router";
 import { AppText as Text } from "@/components/AppText";
 import { useAppTheme } from "@/components/provider/AppTheme";
 import { HOME_SECTION_ROUTES, type HomeSection } from "@/config/homeSections";
@@ -8,6 +8,7 @@ import { getPreference } from "@/lib/preferences";
 
 export default function Home() {
   const appTheme = useAppTheme();
+  const focused = useIsFocused();
   const [loadingPref, setLoadingPref] = useState(true);
   const [hasSkippedOnboarding, setHasSkippedOnboarding] = useState(false);
   const [homeSection, setHomeSection] = useState<HomeSection>("cashflow");
@@ -26,10 +27,11 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
-    if (loadingPref) return;
+    // A tapped notification may already have opened a screen on top; that one stays.
+    if (loadingPref || !focused) return;
 
     router.replace((hasSkippedOnboarding ? HOME_SECTION_ROUTES[homeSection] : "/onboarding") as Href);
-  }, [hasSkippedOnboarding, homeSection, loadingPref]);
+  }, [focused, hasSkippedOnboarding, homeSection, loadingPref]);
 
   return (
     <View className="flex-1 items-center justify-center gap-4 px-5" style={{ backgroundColor: appTheme.colors.background }}>
